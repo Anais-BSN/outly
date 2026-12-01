@@ -792,6 +792,24 @@ var ensureLot70BSchema = () => {
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
           );
         `);
+        await query(`
+          CREATE TABLE IF NOT EXISTS support_messages (
+            id VARCHAR(100) PRIMARY KEY,
+            user_id VARCHAR(100) NOT NULL,
+            user_name VARCHAR(255) DEFAULT '',
+            user_email VARCHAR(255) DEFAULT '',
+            user_avatar TEXT DEFAULT '',
+            sender_role VARCHAR(20) NOT NULL DEFAULT 'user',
+            sender_id VARCHAR(100) NOT NULL,
+            sender_name VARCHAR(255) DEFAULT '',
+            content TEXT NOT NULL,
+            read_by_user BOOLEAN DEFAULT FALSE,
+            read_by_admin BOOLEAN DEFAULT FALSE,
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_support_messages_user_created ON support_messages(user_id, created_at ASC);`);
+        await query(`CREATE INDEX IF NOT EXISTS idx_support_messages_unread_admin ON support_messages(read_by_admin, sender_role);`);
       } catch (err) {
         console.error("Lot 70B schema migration warning:", err);
       }
@@ -5817,7 +5835,7 @@ apiRouter.get("/admin/stats", async (req, res) => {
     await ensureLot70BSchema();
     const auth = await verifyAdminRequest(req, res);
     if (!auth.ok) return;
-    const userEmail = auth.adminEmail || "contact@outlys.fr";
+    const userEmail = auth.adminEmail || "boisson.ana@gmail.com";
     const [
       usersCountRes,
       newUsers30dRes,
@@ -5941,6 +5959,242 @@ apiRouter.put("/admin/reports/:id", async (req, res) => {
     });
   } catch (err) {
     console.error("Error in PUT /admin/reports/:id:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.get("/support/messages", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const userId = String(req.query.userId || req.headers["x-user-id"] || "").trim();
+    if (!userId || userId === "user-me") {
+      return res.status(401).json({ error: "Session non authentifi\xE9e" });
+    }
+    const result = await query(
+      `SELECT id, user_id as "userId", user_name as "userName", user_email as "userEmail",
+              user_avatar as "userAvatar", sender_role as "senderRole",
+              sender_id as "senderId", sender_name as "senderName",
+              content, read_by_user as "readByUser", read_by_admin as "readByAdmin",
+              created_at as "createdAt"
+       FROM support_messages
+       WHERE user_id = $1
+       ORDER BY created_at ASC`,
+      [userId]
+    );
+    await query(
+      `UPDATE support_messages
+       SET read_by_user = TRUE
+       WHERE user_id = $1 AND sender_role = 'admin' AND read_by_user = FALSE`,
+      [userId]
+    ).catch(() => {
+    });
+    res.json(result.rows);
+  } catch (err) {
+    console.error("Error in GET /support/messages:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/support/messages", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const { userId, content } = req.body;
+    const cleanUserId = String(userId || "").trim();
+    const cleanContent = String(content || "").trim();
+    if (!cleanUserId || cleanUserId === "user-me") {
+      return res.status(401).json({ error: "Session non authentifi\xE9e" });
+    }
+    if (!cleanContent) {
+      return res.status(400).json({ error: "Veuillez \xE9crire un message avant de l\u2019envoyer." });
+    }
+    const uRes = await query(`SELECT name, email, avatar FROM users WHERE id = $1 LIMIT 1`, [cleanUserId]);
+    const user = uRes.rows[0] || { name: "Utilisateur", email: "", avatar: "" };
+    const msgId = `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const insertRes = await query(
+      `INSERT INTO support_messages (
+         id, user_id, user_name, user_email, user_avatar,
+         sender_role, sender_id, sender_name, content,
+         read_by_user, read_by_admin, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 'user', $6, $7, $8, TRUE, FALSE, NOW())
+       RETURNING id, user_id as "userId", user_name as "userName", user_email as "userEmail",
+                 user_avatar as "userAvatar", sender_role as "senderRole",
+                 sender_id as "senderId", sender_name as "senderName",
+                 content, read_by_user as "readByUser", read_by_admin as "readByAdmin",
+                 created_at as "createdAt"`,
+      [
+        msgId,
+        cleanUserId,
+        user.name || "Utilisateur",
+        user.email || "",
+        user.avatar || "",
+        cleanUserId,
+        user.name || "Utilisateur",
+        cleanContent.slice(0, 2e3)
+      ]
+    );
+    const createdMsg = insertRes.rows[0];
+    realtimeBroadcaster.broadcast({
+      type: "support:message",
+      userId: cleanUserId,
+      data: createdMsg
+    });
+    res.json(createdMsg);
+  } catch (err) {
+    console.error("Error in POST /support/messages:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.get("/admin/support/conversations", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const result = await query(
+      `SELECT sm.id, sm.user_id as "userId",
+              COALESCE(NULLIF(TRIM(u.name), ''), NULLIF(TRIM(sm.user_name), ''), 'Utilisateur') as "userName",
+              COALESCE(NULLIF(TRIM(u.email), ''), NULLIF(TRIM(sm.user_email), ''), '') as "userEmail",
+              COALESCE(NULLIF(TRIM(u.avatar), ''), NULLIF(TRIM(sm.user_avatar), ''), '') as "userAvatar",
+              sm.sender_role as "senderRole", sm.sender_id as "senderId", sm.sender_name as "senderName",
+              sm.content, sm.read_by_user as "readByUser", sm.read_by_admin as "readByAdmin",
+              sm.created_at as "createdAt"
+       FROM support_messages sm
+       LEFT JOIN users u ON sm.user_id = u.id
+       ORDER BY sm.created_at ASC`
+    );
+    const byUser = /* @__PURE__ */ new Map();
+    for (const row of result.rows) {
+      let conv = byUser.get(row.userId);
+      if (!conv) {
+        conv = {
+          userId: row.userId,
+          userName: row.userName,
+          userEmail: row.userEmail,
+          userAvatar: row.userAvatar,
+          unreadCount: 0,
+          lastMessage: row.content,
+          lastSenderRole: row.senderRole,
+          lastMessageAt: row.createdAt,
+          messages: []
+        };
+        byUser.set(row.userId, conv);
+      }
+      if (row.senderRole === "user" && !row.readByAdmin) {
+        conv.unreadCount += 1;
+      }
+      conv.lastMessage = row.content;
+      conv.lastSenderRole = row.senderRole;
+      conv.lastMessageAt = row.createdAt;
+      conv.messages.push(row);
+    }
+    const conversations = Array.from(byUser.values()).sort((a, b) => {
+      if ((b.unreadCount > 0 ? 1 : 0) !== (a.unreadCount > 0 ? 1 : 0)) {
+        return (b.unreadCount > 0 ? 1 : 0) - (a.unreadCount > 0 ? 1 : 0);
+      }
+      return new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime();
+    });
+    res.json({
+      success: true,
+      conversations
+    });
+  } catch (err) {
+    console.error("Error in GET /admin/support/conversations:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.put("/admin/support/conversations/:targetUserId/read", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const { targetUserId } = req.params;
+    await query(
+      `UPDATE support_messages
+       SET read_by_admin = TRUE
+       WHERE user_id = $1 AND sender_role = 'user' AND read_by_admin = FALSE`,
+      [targetUserId]
+    );
+    res.json({ success: true });
+  } catch (err) {
+    console.error("Error in PUT /admin/support/conversations/:targetUserId/read:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/admin/support/conversations/:targetUserId/reply", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const { targetUserId } = req.params;
+    const adminUserId = String(req.headers["x-user-id"] || req.query.userId || req.body?.userId || "admin").trim();
+    const cleanContent = String(req.body?.content || "").trim();
+    if (!cleanContent) {
+      return res.status(400).json({ error: "Veuillez \xE9crire une r\xE9ponse." });
+    }
+    const targetRes = await query(`SELECT name, email, avatar FROM users WHERE id = $1 LIMIT 1`, [targetUserId]);
+    const targetUser = targetRes.rows[0] || { name: "Utilisateur", email: "", avatar: "" };
+    const msgId = `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const insertRes = await query(
+      `INSERT INTO support_messages (
+         id, user_id, user_name, user_email, user_avatar,
+         sender_role, sender_id, sender_name, content,
+         read_by_user, read_by_admin, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 'admin', $6, '\xC9quipe Outlys', $7, FALSE, TRUE, NOW())
+       RETURNING id, user_id as "userId", user_name as "userName", user_email as "userEmail",
+                 user_avatar as "userAvatar", sender_role as "senderRole",
+                 sender_id as "senderId", sender_name as "senderName",
+                 content, read_by_user as "readByUser", read_by_admin as "readByAdmin",
+                 created_at as "createdAt"`,
+      [
+        msgId,
+        targetUserId,
+        targetUser.name || "Utilisateur",
+        targetUser.email || "",
+        targetUser.avatar || "",
+        adminUserId,
+        cleanContent.slice(0, 2e3)
+      ]
+    );
+    await query(
+      `UPDATE support_messages
+       SET read_by_admin = TRUE
+       WHERE user_id = $1 AND sender_role = 'user' AND read_by_admin = FALSE`,
+      [targetUserId]
+    ).catch(() => {
+    });
+    const replyMsg = insertRes.rows[0];
+    realtimeBroadcaster.broadcast({
+      type: "support:message",
+      userId: targetUserId,
+      data: replyMsg
+    });
+    const notifId = `notif-sup-${Date.now()}`;
+    const notifTitle = "R\xE9ponse de l'\xE9quipe Outlys";
+    const notifMessage = cleanContent.length > 140 ? `${cleanContent.slice(0, 137)}...` : cleanContent;
+    const notifTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+    await query(
+      `INSERT INTO notifications (id, user_id, type, title, message, timestamp, read)
+       VALUES ($1, $2, 'support', $3, $4, NOW(), FALSE)`,
+      [notifId, targetUserId, notifTitle, notifMessage]
+    ).catch((e) => console.error("Support notification insert warning:", e));
+    realtimeBroadcaster.broadcast({
+      type: "notification:created",
+      userId: targetUserId,
+      data: {
+        id: notifId,
+        userId: targetUserId,
+        type: "support",
+        title: notifTitle,
+        message: notifMessage,
+        timestamp: notifTimestamp,
+        read: false
+      }
+    });
+    res.json({
+      success: true,
+      message: replyMsg
+    });
+  } catch (err) {
+    console.error("Error in POST /admin/support/conversations/:targetUserId/reply:", err);
     res.status(500).json({ error: err.message });
   }
 });

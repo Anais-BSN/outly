@@ -249,7 +249,7 @@ export interface DebtSettlement {
   updatedAt?: string;
 }
 
-export type NotificationType = 'reminder' | 'invite' | 'chat' | 'expense' | 'poll' | 'task' | 'rsvp' | 'group' | 'friend';
+export type NotificationType = 'reminder' | 'invite' | 'chat' | 'expense' | 'poll' | 'task' | 'rsvp' | 'group' | 'friend' | 'support';
 
 export interface AppNotification {
   id: string;
@@ -311,4 +311,31 @@ export interface BlockedUser {
   blockedId: string;
   blockedName: string;
   createdAt?: string;
+}
+
+export interface SupportMessage {
+  id: string;
+  userId: string;
+  userName?: string;
+  userEmail?: string;
+  userAvatar?: string;
+  senderRole: 'user' | 'admin';
+  senderId: string;
+  senderName: string;
+  content: string;
+  readByUser: boolean;
+  readByAdmin: boolean;
+  createdAt: string;
+}
+
+export interface SupportConversation {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userAvatar?: string;
+  unreadCount: number;
+  lastMessage: string;
+  lastSenderRole: 'user' | 'admin';
+  lastMessageAt: string;
+  messages: SupportMessage[];
 }

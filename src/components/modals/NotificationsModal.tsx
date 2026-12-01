@@ -26,6 +26,7 @@ interface NotificationsModalProps {
   onDismissNotification: (id: string) => void;
   onSelectGroupFromNotif: (groupId: string) => void;
   onOpenAddFriends?: () => void;
+  onOpenSupport?: () => void;
 }
 
 interface NotificationItemProps {
@@ -35,6 +36,7 @@ interface NotificationItemProps {
   onDismissNotification: (id: string) => void;
   onSelectGroupFromNotif: (groupId: string) => void;
   onOpenAddFriends?: () => void;
+  onOpenSupport?: () => void;
   onClose: () => void;
 }
 
@@ -45,6 +47,7 @@ const NotificationItem = React.memo<NotificationItemProps>(({
   onDismissNotification,
   onSelectGroupFromNotif,
   onOpenAddFriends,
+  onOpenSupport,
   onClose,
 }) => {
   const isFriendRequest =
@@ -68,6 +71,8 @@ const NotificationItem = React.memo<NotificationItemProps>(({
         return <Receipt className="w-5 h-5 text-blue-600 dark:text-blue-400" />;
       case 'chat':
         return <MessageSquare className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />;
+      case 'support':
+        return <MessageSquare className="w-5 h-5 text-[#6D2932] dark:text-amber-300" />;
       case 'task':
         return <CheckSquare className="w-5 h-5 text-teal-600 dark:text-teal-400" />;
       case 'rsvp':
@@ -84,7 +89,10 @@ const NotificationItem = React.memo<NotificationItemProps>(({
         if (!notif.read && onMarkAsRead) {
           onMarkAsRead(notif.id);
         }
-        if (isFriendRequest && onOpenAddFriends) {
+        if (notif.type === 'support' && onOpenSupport) {
+          onClose();
+          onOpenSupport();
+        } else if (isFriendRequest && onOpenAddFriends) {
           onClose();
           onOpenAddFriends();
         } else if (notif.groupId) {
@@ -168,6 +176,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onDismissNotification,
   onSelectGroupFromNotif,
   onOpenAddFriends,
+  onOpenSupport,
 }) => {
   if (!isOpen) return null;
 
@@ -259,6 +268,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   onDismissNotification={onDismissNotification}
                   onSelectGroupFromNotif={onSelectGroupFromNotif}
                   onOpenAddFriends={onOpenAddFriends}
+                  onOpenSupport={onOpenSupport}
                   onClose={onClose}
                 />
               );

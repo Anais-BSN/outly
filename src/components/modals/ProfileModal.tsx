@@ -46,6 +46,8 @@ interface ProfileModalProps {
   onOpenAddAccount?: () => void;
   onRemoveSavedAccount?: (userId: string) => void;
   onDeleteAccount?: () => void;
+  openContactSupportDirectly?: boolean;
+  onResetDirectSupport?: () => void;
 }
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
@@ -61,6 +63,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onOpenAddAccount,
   onRemoveSavedAccount,
   onDeleteAccount,
+  openContactSupportDirectly = false,
+  onResetDirectSupport,
 }) => {
   if (!isOpen) return null;
 
@@ -79,7 +83,18 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>('mentions');
-  const [contactFaqOpen, setContactFaqOpen] = useState(false);
+  const [contactFaqOpen, setContactFaqOpen] = useState(openContactSupportDirectly);
+  const [contactFaqInitialMode, setContactFaqInitialMode] = useState<'faq' | 'messages'>(
+    openContactSupportDirectly ? 'messages' : 'faq'
+  );
+
+  useEffect(() => {
+    if (isOpen && openContactSupportDirectly) {
+      setContactFaqInitialMode('messages');
+      setContactFaqOpen(true);
+      onResetDirectSupport?.();
+    }
+  }, [isOpen, openContactSupportDirectly, onResetDirectSupport]);
 
   // Field-specific inline editing states
   const [isEditingName, setIsEditingName] = useState(false);
@@ -1007,7 +1022,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       {/* Modale dédiée Contact & FAQ */}
       <ContactFaqModal
         isOpen={contactFaqOpen}
-        onClose={() => setContactFaqOpen(false)}
+        onClose={() => {
+          setContactFaqOpen(false);
+          setContactFaqInitialMode('faq');
+        }}
+        currentUser={currentUser}
+        initialMode={contactFaqInitialMode}
         blockedUsers={blockedUsers}
         onUnblockUser={onUnblockUser}
       />

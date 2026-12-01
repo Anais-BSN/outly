@@ -17,7 +17,6 @@ import {
   Users,
   Flag,
   MailCheck,
-  Sparkles,
 } from 'lucide-react';
 
 export type LegalDocType = 'apropos' | 'mentions' | 'cgu' | 'confidentialite';
@@ -30,75 +29,65 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
   if (activeDoc === 'apropos') {
     return (
       <div className="space-y-4 animate-fade-in">
-        {/* Hero */}
+        {/* 1. Notre mission */}
         <div className="p-5 rounded-2xl bg-[#E8D8C4]/55 dark:bg-zinc-900/80 border border-[#C7B7A3]/60 dark:border-zinc-800 space-y-2.5">
           <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs uppercase tracking-wider">
             <Heart className="w-4 h-4" />
             <span>Notre mission</span>
           </div>
           <h3 className="font-serif font-bold text-lg sm:text-xl text-[#6D2932] dark:text-[#FFF9EB]">
-            Moins de logistique, plus de vrais moments entre amis
+            Moins de préparation, plus de vrais moments entre amis
           </h3>
           <p className="text-xs sm:text-sm text-[#27272A]/90 dark:text-zinc-300 leading-relaxed">
-            <strong>Outlys</strong> rassemble dans un seul espace chaleureux et privé tout ce qu’il faut pour préparer un dîner, un week-end ou un grand voyage : fini les dizaines de messages dispersés, les tableurs oubliés et les photos introuvables.
+            Outlys rassemble dans un seul espace privé tout ce qu’il faut pour préparer un dîner, un week-end ou un voyage : fini les dizaines de messages, les décisions compliquées, les problèmes d’organisation et les photos introuvables.
           </p>
         </div>
 
-        {/* Ce qu'Outlys réunit */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* 2, 3, 4. Ce qu'Outlys réunit */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="p-4 rounded-2xl bg-white/80 dark:bg-zinc-900/60 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-1.5">
             <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs">
-              <Compass className="w-4 h-4" />
+              <Compass className="w-4 h-4 shrink-0" />
               <span>Sorties & Agenda complet</span>
             </div>
-            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300">
-              Chaque événement dispose de sa fiche tableau de bord : décompte, lieu GPS, matériel à apporter, covoiturage, playlists et duplication en un clic.
+            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 leading-relaxed">
+              Chaque événement dispose de son tableau de bord avec toutes les informations : nombre de personnes, lieu, matériel à apporter, covoiturage, playlists...
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-white/80 dark:bg-zinc-900/60 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-1.5">
             <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs">
-              <Users className="w-4 h-4" />
+              <Users className="w-4 h-4 shrink-0" />
               <span>Ouvert à tous, même sans compte</span>
             </div>
-            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300">
-              Vos proches qui n’ont pas encore Outlys peuvent confirmer leur présence via un lien RSVP simple et être comptés dans les frais partagés.
+            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 leading-relaxed">
+              Vos proches qui n’ont pas encore Outlys peuvent confirmer leur présence via un lien et être comptés dans les frais partagés.
             </p>
           </div>
 
           <div className="p-4 rounded-2xl bg-white/80 dark:bg-zinc-900/60 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-1.5">
             <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>100 % privé, 0 publicité</span>
             </div>
-            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300">
-              Aucun algorithme invasif, aucune revente de données et aucune pub : vos groupes restent strictement privés entre les membres invités.
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl bg-white/80 dark:bg-zinc-900/60 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-1.5">
-            <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs">
-              <Sparkles className="w-4 h-4" />
-              <span>Conçu avec soin en France</span>
-            </div>
-            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300">
-              Une application indépendante pensée pour durer, accessible sur le web et sur mobile, avec une écoute directe de sa communauté.
+            <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 leading-relaxed">
+              Aucune revente de données et aucune pub : vos groupes restent strictement privés entre les membres invités.
             </p>
           </div>
         </div>
 
-        {/* Contact */}
+        {/* 5. Contact */}
         <div className="p-4 rounded-2xl bg-[#E8D8C4]/40 dark:bg-zinc-900/50 border border-[#C7B7A3]/50 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB]">
               Une idée, une question ou un retour ?
             </p>
             <p className="text-xs text-[#27272A]/75 dark:text-zinc-400">
-              Écrivez-nous directement à contact@outlys.fr, nous lisons chaque message.
+              Écrivez-nous directement à boisson.ana@gmail.com ou depuis la rubrique Contact & Aide de l'application.
             </p>
           </div>
           <a
-            href="mailto:contact@outlys.fr?subject=Contact%20Outlys"
+            href="mailto:boisson.ana@gmail.com?subject=Contact%20Outlys"
             className="px-4 py-2 rounded-full bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all inline-flex items-center justify-center gap-1.5 shrink-0"
           >
             <Mail className="w-3.5 h-3.5" />
@@ -116,11 +105,11 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
         <div className="p-4 rounded-2xl bg-[#E8D8C4]/50 dark:bg-zinc-900/80 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-2">
           <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs uppercase tracking-wider">
             <Building2 className="w-4 h-4" />
-            <span>1. Éditeur de la plateforme</span>
+            <span>1. Éditeur et créatrice de la plateforme</span>
           </div>
           <p className="text-xs sm:text-sm">
-            L'application et le service <strong>Outlys</strong> (<em>outlys.fr</em>) sont édités par{' '}
-            <strong>l'Entreprise individuelle Outlys</strong>, en cours d'immatriculation au Registre National des Entreprises (RNE).
+            L'application et le service <strong>Outlys</strong> (<em>outlys.fr</em>) sont créés et édités par{' '}
+            <strong>Anaïs BOISSON</strong>.
           </p>
           <div className="pt-1 space-y-1 text-xs sm:text-sm">
             <p className="flex items-center gap-1.5">
@@ -128,15 +117,15 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
               <span>
                 <strong>Contact officiel :</strong>{' '}
                 <a
-                  href="mailto:contact@outlys.fr"
+                  href="mailto:boisson.ana@gmail.com"
                   className="text-[#6D2932] dark:text-amber-300 font-semibold underline underline-offset-2"
                 >
-                  contact@outlys.fr
+                  boisson.ana@gmail.com
                 </a>
               </span>
             </p>
             <p>
-              <strong>Direction de la publication :</strong> Fondateur d'Outlys, joignable à l'adresse ci-dessus.
+              <strong>Direction de la publication :</strong> Anaïs BOISSON, créatrice et éditrice d'Outlys, joignable à l'adresse ci-dessus.
             </p>
           </div>
         </div>
@@ -182,7 +171,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
             <span>4. Propriété intellectuelle</span>
           </div>
           <p className="text-xs sm:text-sm text-[#27272A]/85 dark:text-zinc-300">
-            La marque « Outlys », le domaine <em>outlys.fr</em>, le code source, les logos, interfaces et textes originaux sont la propriété exclusive de l'éditeur. Toute reproduction ou extraction non autorisée est interdite.
+            La marque « Outlys », le domaine <em>outlys.fr</em>, le code source, les logos, interfaces et textes originaux sont la propriété exclusive de sa créatrice et éditrice, <strong>Anaïs BOISSON</strong>. Toute reproduction ou extraction non autorisée est interdite.
           </p>
         </div>
       </div>
@@ -329,10 +318,10 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
         </div>
         <p className="text-xs sm:text-sm text-red-900 dark:text-red-200">
           Conformément au RGPD (accès, rectification, portabilité, effacement), vous pouvez supprimer votre compte à tout moment depuis <strong>Mon profil</strong> ou écrire à{' '}
-          <a href="mailto:contact@outlys.fr" className="underline font-bold">
-            contact@outlys.fr
+          <a href="mailto:boisson.ana@gmail.com" className="underline font-bold">
+            boisson.ana@gmail.com
           </a>{' '}
-          (réponse sous 30 jours maximum).
+          (réponse sous 30 jours maximum) — responsable du traitement : <strong>Anaïs BOISSON</strong>.
         </p>
       </div>
     </div>

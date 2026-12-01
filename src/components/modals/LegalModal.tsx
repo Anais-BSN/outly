@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   ShieldCheck,
@@ -24,12 +24,28 @@ export const LegalModal: React.FC<LegalModalProps> = ({
   initialDoc = 'mentions',
 }) => {
   const [activeDoc, setActiveDoc] = useState<LegalDocType>(initialDoc);
+  const tabRefs = useRef<Partial<Record<LegalDocType, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     if (isOpen) {
       setActiveDoc(initialDoc);
     }
   }, [isOpen, initialDoc]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const frameId = requestAnimationFrame(() => {
+      const activeTabEl = tabRefs.current[activeDoc];
+      if (activeTabEl) {
+        activeTabEl.scrollIntoView({
+          behavior: 'smooth',
+          inline: 'center',
+          block: 'nearest',
+        });
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
+  }, [isOpen, activeDoc]);
 
   if (!isOpen) return null;
 
@@ -54,17 +70,12 @@ export const LegalModal: React.FC<LegalModalProps> = ({
             <div className="p-2 rounded-xl bg-[#6D2932] text-[#FFF9EB] shadow-xs">
               <Scale className="w-5 h-5" />
             </div>
-            <div>
-              <h2
-                id="legal-modal-title"
-                className="font-serif font-bold text-lg sm:text-xl text-[#6D2932] dark:text-[#FFF9EB]"
-              >
-                À propos & Informations légales
-              </h2>
-              <p className="text-xs text-[#27272A]/70 dark:text-zinc-400">
-                Transparence, règles de la communauté et protection de vos données
-              </p>
-            </div>
+            <h2
+              id="legal-modal-title"
+              className="font-serif font-bold text-lg sm:text-xl text-[#6D2932] dark:text-[#FFF9EB]"
+            >
+              À propos & Informations légales
+            </h2>
           </div>
 
           <button
@@ -78,13 +89,16 @@ export const LegalModal: React.FC<LegalModalProps> = ({
         </div>
 
         {/* Tab switcher */}
-        <div className="flex items-center gap-1.5 p-2 px-4 sm:px-6 border-b border-[#C7B7A3]/30 dark:border-zinc-800 bg-[#FFF9EB]/90 dark:bg-[#18181B] overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1.5 p-2 px-4 sm:px-6 border-b border-[#C7B7A3]/30 dark:border-zinc-800 bg-[#FFF9EB]/90 dark:bg-[#18181B] overflow-x-auto no-scrollbar scroll-smooth">
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
               type="button"
               onClick={() => setActiveDoc(tab.id)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                 activeDoc === tab.id
                   ? 'bg-[#6D2932] text-[#FFF9EB] shadow-xs'
                   : 'text-[#27272A]/70 dark:text-zinc-400 hover:text-[#6D2932] hover:bg-[#E8D8C4]/60 dark:hover:bg-zinc-800'

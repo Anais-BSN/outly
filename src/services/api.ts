@@ -992,6 +992,64 @@ export const api = {
     });
   },
 
+  // 17b. Messagerie Support (Contact & Aide <-> AdminSite)
+  async getSupportMessages(userId: string): Promise<any[]> {
+    const res = await request<any[]>(`/support/messages?userId=${encodeURIComponent(userId)}`, {
+      headers: {
+        'x-user-id': userId,
+      },
+    });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async sendSupportMessage(userId: string, content: string): Promise<any> {
+    return request('/support/messages', {
+      method: 'POST',
+      headers: {
+        'x-user-id': userId,
+      },
+      body: JSON.stringify({ userId, content }),
+    });
+  },
+
+  async getAdminSupportConversations(userId: string): Promise<{ success: boolean; conversations: any[] }> {
+    return request(`/admin/support/conversations?userId=${encodeURIComponent(userId)}`, {
+      headers: {
+        'x-user-id': userId,
+      },
+    });
+  },
+
+  async markAdminSupportRead(userId: string, targetUserId: string): Promise<{ success: boolean }> {
+    return request(
+      `/admin/support/conversations/${encodeURIComponent(targetUserId)}/read?userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'x-user-id': userId,
+        },
+        body: JSON.stringify({ userId }),
+      }
+    );
+  },
+
+  async replyAdminSupportConversation(
+    userId: string,
+    targetUserId: string,
+    content: string
+  ): Promise<{ success: boolean; message: any }> {
+    return request(
+      `/admin/support/conversations/${encodeURIComponent(targetUserId)}/reply?userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'POST',
+        headers: {
+          'x-user-id': userId,
+        },
+        body: JSON.stringify({ userId, content }),
+      }
+    );
+  },
+
   // 18. Modération (Signalements & Blocage) & Visites
   async createReport(data: {
     reporterId: string;

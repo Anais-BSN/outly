@@ -53,12 +53,17 @@ interface AgendaTabProps {
   onToggleCompleteTask?: (taskId: string) => void;
   onClaimTask?: (taskId: string) => void;
   onUnclaimTask?: (taskId: string) => void;
+  onAssignTask?: (taskId: string, userId: string | null) => void;
   onDeleteTask?: (taskId: string) => void;
   onAddCarpool?: (
     eventId: string,
     data: { carLabel: string; departureLocation: string; seatsTotal: number; notes?: string }
   ) => Promise<void>;
-  onToggleCarpoolSeat?: (eventId: string, carpoolId: string) => Promise<void>;
+  onToggleCarpoolSeat?: (
+    eventId: string,
+    carpoolId: string,
+    targetUser?: { userId: string; userName: string; userAvatar?: string }
+  ) => Promise<void>;
   onDeleteCarpool?: (eventId: string, carpoolId: string) => Promise<void>;
   onAddPlaylist?: (eventId: string, data: { title: string; url: string }) => Promise<void>;
   onDeletePlaylist?: (eventId: string, playlistId: string) => Promise<void>;
@@ -92,6 +97,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
   onToggleCompleteTask,
   onClaimTask,
   onUnclaimTask,
+  onAssignTask,
   onDeleteTask,
   onAddCarpool,
   onToggleCarpoolSeat,
@@ -318,6 +324,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
         onToggleCompleteTask={onToggleCompleteTask}
         onClaimTask={onClaimTask}
         onUnclaimTask={onUnclaimTask}
+        onAssignTask={onAssignTask}
         onDeleteTask={onDeleteTask}
         onAddCarpool={onAddCarpool}
         onToggleCarpoolSeat={onToggleCarpoolSeat}

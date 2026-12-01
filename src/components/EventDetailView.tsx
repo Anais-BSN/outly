@@ -16,19 +16,17 @@ import {
   Edit,
   Trash2,
   Copy,
-  Share2,
-  Download,
   ExternalLink,
   Plus,
   Check,
   ChevronRight,
-  ChevronDown,
   Upload,
   Loader2,
-  Sparkles,
   FileText,
   Flag,
   Ban,
+  Circle,
+  X,
 } from 'lucide-react';
 import {
   EventItem,
@@ -46,7 +44,6 @@ import {
   formatEventCountdown,
   formatCurrency,
 } from '../utils/formatters';
-import { exportToGoogleCalendar, downloadIcsFile } from '../utils/calendarExport';
 import { compressImage } from '../utils/imageCompressor';
 import { EventGuestInviteBox } from './EventGuestInviteBox';
 import { ReportTarget } from './modals/ReportModal';
@@ -70,12 +67,17 @@ interface EventDetailViewProps {
   onToggleCompleteTask?: (taskId: string) => void;
   onClaimTask?: (taskId: string) => void;
   onUnclaimTask?: (taskId: string) => void;
+  onAssignTask?: (taskId: string, userId: string | null) => void;
   onDeleteTask?: (taskId: string) => void;
   onAddCarpool?: (
     eventId: string,
     data: { carLabel: string; departureLocation: string; seatsTotal: number; notes?: string }
   ) => Promise<void>;
-  onToggleCarpoolSeat?: (eventId: string, carpoolId: string) => Promise<void>;
+  onToggleCarpoolSeat?: (
+    eventId: string,
+    carpoolId: string,
+    targetUser?: { userId: string; userName: string; userAvatar?: string }
+  ) => Promise<void>;
   onDeleteCarpool?: (eventId: string, carpoolId: string) => Promise<void>;
   onAddPlaylist?: (eventId: string, data: { title: string; url: string }) => Promise<void>;
   onDeletePlaylist?: (eventId: string, playlistId: string) => Promise<void>;
@@ -133,6 +135,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   onToggleCompleteTask,
   onClaimTask,
   onUnclaimTask,
+  onAssignTask,
   onDeleteTask,
   onAddCarpool,
   onToggleCarpoolSeat,
@@ -150,7 +153,6 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   onViewAvatar,
 }) => {
   const [activeModule, setActiveModule] = useState<DashboardModule | null>(null);
-  const [openExportMenu, setOpenExportMenu] = useState(false);
   const [forceOpenGuestBox, setForceOpenGuestBox] = useState(false);
 
   // Carpool form state
@@ -228,45 +230,46 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   const formattedDate = formatEventCardDate(event.startDateTime, event.endDateTime, event);
   const mapsHref = event.gpsUrl || (event.location?.trim() ? `https://maps.google.com/?q=${encodeURIComponent(event.location.trim())}` : '');
 
-  // Checklist de démarrage (disparaît automatiquement dès que les éléments essentiels sont complétés)
-  const missingChecklistItems = useMemo(() => {
-    const items: Array<{ id: string; label: string; icon: React.ReactNode; onAction: () => void }> = [];
+  // Checklist « Complète les informations » (affiche faits et à faire, disparaît automatiquement une fois complété)
+  const checklistItems = useMemo(() => {
+    const hasLocation = Boolean(event.location && event.location.trim());
+    const hasDescription = Boolean(event.description && event.description.trim());
+    const hasParticipants = respondedCount >= 2;
 
-    if (!event.location || !event.location.trim()) {
-      items.push({
+    return [
+      {
         id: 'location',
         label: 'Choisis le lieu',
+        doneLabel: 'Lieu renseigné',
+        done: hasLocation,
         icon: <MapPin className="w-3.5 h-3.5" />,
         onAction: () => onEditEvent && onEditEvent(event),
-      });
-    }
-
-    if (!event.description || !event.description.trim()) {
-      items.push({
+      },
+      {
         id: 'description',
         label: 'Ajoute une description',
+        doneLabel: 'Description ajoutée',
+        done: hasDescription,
         icon: <FileText className="w-3.5 h-3.5" />,
         onAction: () => onEditEvent && onEditEvent(event),
-      });
-    }
-
-    if (respondedCount < 2) {
-      items.push({
+      },
+      {
         id: 'participants',
         label: 'Invite des participants',
+        doneLabel: 'Participants invités',
+        done: hasParticipants,
         icon: <Users className="w-3.5 h-3.5" />,
         onAction: () => {
           setActiveModule('participants');
           setForceOpenGuestBox(true);
           setTimeout(() => moduleSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 80);
         },
-      });
-    }
-
-    return items;
+      },
+    ];
   }, [event, respondedCount, onEditEvent]);
 
-  const completedChecklistCount = 3 - missingChecklistItems.length;
+  const completedChecklistCount = checklistItems.filter((item) => item.done).length;
+  const isChecklistIncomplete = completedChecklistCount < checklistItems.length;
 
   const selectModule = (mod: DashboardModule) => {
     setActiveModule((prev) => (prev === mod ? null : mod));
@@ -299,12 +302,15 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
     }
   };
 
-  const handleToggleSeatClick = async (carpoolId: string) => {
+  const handleToggleSeatClick = async (
+    carpoolId: string,
+    targetUser?: { userId: string; userName: string; userAvatar?: string }
+  ) => {
     if (!onToggleCarpoolSeat || togglingCarId) return;
     setTogglingCarId(carpoolId);
     setCarError(null);
     try {
-      await onToggleCarpoolSeat(event.id, carpoolId);
+      await onToggleCarpoolSeat(event.id, carpoolId, targetUser);
     } catch (err: any) {
       setCarError(err?.message || 'Impossible de modifier la réservation.');
     } finally {
@@ -390,7 +396,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
           className="px-3.5 py-2 rounded-full bg-[#E8D8C4]/80 dark:bg-zinc-800 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB] hover:bg-[#E8D8C4] dark:hover:bg-zinc-700 transition-all cursor-pointer flex items-center gap-1.5"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Retour à l'agenda</span>
+          <span>Retour</span>
         </button>
 
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -584,9 +590,9 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </p>
           )}
 
-          {/* Barre RSVP + Export agenda */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 border-t border-[#C7B7A3]/50 dark:border-zinc-700">
-            <div className="grid grid-cols-3 gap-1.5 flex-1">
+          {/* Barre RSVP rapide */}
+          <div className="pt-1 border-t border-[#C7B7A3]/50 dark:border-zinc-700">
+            <div className="grid grid-cols-3 gap-1.5">
               <button
                 type="button"
                 onClick={() => onRsvp(event.id, 'going')}
@@ -624,77 +630,55 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                 <span>Non</span>
               </button>
             </div>
-
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setOpenExportMenu((prev) => !prev)}
-                className="w-full sm:w-auto py-2 px-3.5 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB] hover:bg-[#FFF9EB]/70 flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Share2 className="w-3.5 h-3.5" />
-                <span>Agenda</span>
-                <ChevronDown className="w-3 h-3" />
-              </button>
-
-              {openExportMenu && (
-                <div className="absolute right-0 top-full mt-1.5 w-64 p-2 bg-[#FFF9EB] dark:bg-zinc-900 rounded-2xl shadow-xl border border-[#C7B7A3] dark:border-zinc-700 z-20 space-y-1 animate-scale-in">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      exportToGoogleCalendar(event);
-                      setOpenExportMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E8D8C4]/70 dark:hover:bg-zinc-800 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] flex items-center gap-2 cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Ajouter dans Google Agenda</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      downloadIcsFile(event);
-                      setOpenExportMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-[#E8D8C4]/70 dark:hover:bg-zinc-800 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] flex items-center gap-2 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5 text-[#6D2932] dark:text-amber-300" />
-                    <span>Fichier calendrier (.ics)</span>
-                  </button>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       </div>
 
-      {/* 2. CHECKLIST DE DÉMARRAGE (discret, disparaît automatiquement une fois complété) */}
-      {missingChecklistItems.length > 0 && (
-        <div className="p-3.5 sm:p-4 rounded-2xl bg-[#FFF9EB] dark:bg-zinc-900/80 border border-[#C7B7A3]/80 dark:border-zinc-800 shadow-2xs space-y-2.5">
+      {/* 2. CHECKLIST « COMPLÈTE LES INFORMATIONS » */}
+      {isChecklistIncomplete && (
+        <div className="p-4 rounded-2xl bg-[#FFF9EB] dark:bg-zinc-900/80 border border-[#C7B7A3]/80 dark:border-zinc-800 shadow-2xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-              <span className="text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB]">
-                Complète ta sortie pour bien démarrer
-              </span>
-            </div>
-            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-[#E8D8C4] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200">
-              {completedChecklistCount}/3
+            <span className="text-xs sm:text-sm font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+              Complète les informations
+            </span>
+            <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E8D8C4] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200">
+              {completedChecklistCount}/{checklistItems.length}
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2">
-            {missingChecklistItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={item.onAction}
-                className="px-3 py-1.5 rounded-xl bg-[#E8D8C4]/70 dark:bg-zinc-800 hover:bg-[#6D2932] hover:text-[#FFF9EB] text-[#6D2932] dark:text-[#FFF9EB] border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer"
-              >
-                {item.icon}
-                <span>{item.label}</span>
-                <ChevronRight className="w-3.5 h-3.5 opacity-70" />
-              </button>
-            ))}
+          <div className="space-y-1.5">
+            {checklistItems.map((item) =>
+              item.done ? (
+                <div
+                  key={item.id}
+                  className="px-3 py-2 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/50 text-xs flex items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-semibold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span className="line-through opacity-85">{item.doneLabel}</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                    Fait
+                  </span>
+                </div>
+              ) : (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onAction}
+                  className="w-full px-3 py-2 rounded-xl bg-[#E8D8C4]/65 dark:bg-zinc-800 hover:bg-[#6D2932] hover:text-[#FFF9EB] text-[#6D2932] dark:text-[#FFF9EB] border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold flex items-center justify-between gap-2 transition-all cursor-pointer group"
+                >
+                  <div className="flex items-center gap-2">
+                    <Circle className="w-4 h-4 opacity-70 shrink-0" />
+                    <span>{item.label}</span>
+                  </div>
+                  <span className="text-[11px] font-bold flex items-center gap-0.5 opacity-85 group-hover:opacity-100">
+                    <span>Compléter</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+              )
+            )}
           </div>
         </div>
       )}
@@ -1157,13 +1141,12 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             ) : (
               <div className="space-y-2">
                 {eventTasks.map((t) => {
-                  const isAssignedToMe = t.assignedToId === currentUser.id;
                   return (
                     <div
                       key={t.id}
-                      className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 text-xs transition-all ${
+                      className={`p-2.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-all ${
                         t.completed
-                          ? 'bg-[#E8D8C4]/40 dark:bg-zinc-800/40 border-[#C7B7A3]/40 line-through opacity-75'
+                          ? 'bg-[#E8D8C4]/40 dark:bg-zinc-800/40 border-[#C7B7A3]/40 opacity-80'
                           : 'bg-[#E8D8C4]/35 dark:bg-zinc-900 border-[#C7B7A3]/60 dark:border-zinc-700'
                       }`}
                     >
@@ -1181,7 +1164,11 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                             {t.completed && <Check className="w-3 h-3 stroke-[3]" />}
                           </button>
                         )}
-                        <span className="truncate font-semibold text-[#27272A] dark:text-[#FFF9EB]">
+                        <span
+                          className={`truncate font-semibold text-[#27272A] dark:text-[#FFF9EB] ${
+                            t.completed ? 'line-through' : ''
+                          }`}
+                        >
                           {t.title}{' '}
                           {t.quantity != null && String(t.quantity).trim() && String(t.quantity).trim() !== '1'
                             ? `×${String(t.quantity).replace(/^[×xX\s]+/, '')}`
@@ -1190,31 +1177,33 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                       </div>
 
                       <div className="flex items-center gap-1.5 shrink-0">
-                        {t.assignedToId ? (
-                          <div className="flex items-center gap-1 bg-[#E8D8C4] dark:bg-zinc-800 px-2.5 py-0.5 rounded-full text-[10px] font-bold text-[#6D2932] dark:text-amber-200">
-                            <span>{isAssignedToMe ? 'Moi' : t.assignedToName || 'Assigné'}</span>
-                            {onUnclaimTask && (
-                              <button
-                                type="button"
-                                onClick={() => onUnclaimTask(t.id)}
-                                className="text-red-600 dark:text-red-400 hover:text-red-800 ml-1 cursor-pointer font-bold"
-                                title="Désassigner"
-                              >
-                                ✕
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          onClaimTask && (
-                            <button
-                              type="button"
-                              onClick={() => onClaimTask(t.id)}
-                              className="px-2.5 py-1 rounded-full bg-[#6D2932] text-[#FFF9EB] text-[10px] font-bold hover:bg-[#541C24] cursor-pointer"
-                            >
-                              Je prends
-                            </button>
-                          )
-                        )}
+                        <select
+                          aria-label={`Attribuer ${t.title}`}
+                          value={t.assignedToId || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (onAssignTask) {
+                              onAssignTask(t.id, val || null);
+                            } else if (!val && onUnclaimTask) {
+                              onUnclaimTask(t.id);
+                            } else if (val === currentUser.id && onClaimTask) {
+                              onClaimTask(t.id);
+                            }
+                          }}
+                          className="max-w-[190px] px-2.5 py-1.5 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/80 dark:border-zinc-700 text-[11px] font-bold text-[#6D2932] dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-[#6D2932] cursor-pointer"
+                        >
+                          <option value="">Personne / À attribuer</option>
+                          {safeMembers.map((m) => {
+                            const uid = m.userId || m.id;
+                            const mName = m.name || m.firstName || 'Membre';
+                            const label = uid === currentUser.id ? `${mName} (Moi)` : mName;
+                            return (
+                              <option key={uid} value={uid}>
+                                {label}
+                              </option>
+                            );
+                          })}
+                        </select>
 
                         {onDeleteTask && (
                           <button
@@ -1224,7 +1213,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                                 onDeleteTask(t.id);
                               }
                             }}
-                            className="p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer"
+                            className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer"
                             title="Supprimer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1270,7 +1259,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                      Véhicule (optionnel)
+                      Véhicule
                     </label>
                     <input
                       type="text"
@@ -1301,7 +1290,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                    Point de départ / heure (optionnel)
+                    Point de départ / heure
                   </label>
                   <input
                     type="text"
@@ -1398,18 +1387,18 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                         </div>
                       </div>
 
-                      {/* Passagers inscrits + Bouton réserver */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-800">
+                      {/* Passagers inscrits + Assignation de participants + Bouton réserver */}
+                      <div className="space-y-2.5 pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-800">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {passengers.length === 0 ? (
                             <span className="text-[11px] italic text-[#27272A]/60 dark:text-zinc-400">
-                              Aucun passager inscrit
+                              Aucun passager assigné pour l’instant
                             </span>
                           ) : (
                             passengers.map((p) => (
                               <span
                                 key={p.userId}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/60 dark:border-zinc-700 text-[11px] font-semibold text-[#27272A] dark:text-zinc-200"
+                                className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-0.5 rounded-full bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/70 dark:border-zinc-700 text-[11px] font-semibold text-[#27272A] dark:text-zinc-200"
                               >
                                 <img
                                   src={p.userAvatar || '/Avatar_Herisson.jpg'}
@@ -1417,29 +1406,98 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                                   className="w-4 h-4 rounded-full object-cover"
                                 />
                                 <span>{p.userId === currentUser.id ? 'Moi' : p.userName}</span>
+                                {onToggleCarpoolSeat && (
+                                  <button
+                                    type="button"
+                                    disabled={togglingCarId === car.id}
+                                    onClick={() =>
+                                      handleToggleSeatClick(car.id, {
+                                        userId: p.userId,
+                                        userName: p.userName,
+                                        userAvatar: p.userAvatar,
+                                      })
+                                    }
+                                    title={`Retirer ${p.userName} de cette voiture`}
+                                    className="p-0.5 rounded-full text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                )}
                               </span>
                             ))
                           )}
                         </div>
 
-                        {!isDriver && onToggleCarpoolSeat && (
-                          <button
-                            type="button"
-                            disabled={togglingCarId === car.id || (!isBookedByMe && seatsLeft === 0)}
-                            onClick={() => handleToggleSeatClick(car.id)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
-                              isBookedByMe
-                                ? 'bg-[#FFF9EB] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200 border border-[#6D2932]/40 hover:bg-red-50'
-                                : 'bg-[#6D2932] text-[#FFF9EB] hover:bg-[#541C24] shadow-2xs'
-                            }`}
-                          >
-                            {togglingCarId === car.id
-                              ? '...'
-                              : isBookedByMe
-                              ? 'Libérer ma place'
-                              : 'Réserver une place'}
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {/* Sélecteur de passagers parmi tous les participants (membres + invités sans compte) */}
+                          {onToggleCarpoolSeat && seatsLeft > 0 && (() => {
+                            const bookedIds = new Set(passengers.map((p) => p.userId));
+                            const availableParticipants = safeMembers.filter((m) => {
+                              const uid = m.userId || m.id;
+                              return uid && uid !== car.driverId && !bookedIds.has(uid);
+                            });
+
+                            if (availableParticipants.length === 0) return null;
+
+                            return (
+                              <select
+                                aria-label="Ajouter un passager dans cette voiture"
+                                value=""
+                                disabled={togglingCarId === car.id}
+                                onChange={(e) => {
+                                  const selectedUid = e.target.value;
+                                  if (!selectedUid) return;
+                                  const member = availableParticipants.find(
+                                    (m) => (m.userId || m.id) === selectedUid
+                                  );
+                                  if (member) {
+                                    handleToggleSeatClick(car.id, {
+                                      userId: selectedUid,
+                                      userName: member.name || member.firstName || 'Participant',
+                                      userAvatar: member.avatar || '/Avatar_Herisson.jpg',
+                                    });
+                                  }
+                                }}
+                                className="flex-1 min-w-[180px] px-2.5 py-1.5 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/80 dark:border-zinc-700 text-[11px] font-bold text-[#6D2932] dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-[#6D2932] cursor-pointer"
+                              >
+                                <option value="">+ Assigner un passager...</option>
+                                {availableParticipants.map((m) => {
+                                  const uid = m.userId || m.id;
+                                  const mName = m.name || m.firstName || 'Participant';
+                                  const suffix = uid === currentUser.id
+                                    ? ' (Moi)'
+                                    : m.isVirtual || uid.startsWith('user-virt-')
+                                    ? ' (Invité)'
+                                    : '';
+                                  return (
+                                    <option key={uid} value={uid}>
+                                      {mName}{suffix}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            );
+                          })()}
+
+                          {!isDriver && onToggleCarpoolSeat && (
+                            <button
+                              type="button"
+                              disabled={togglingCarId === car.id || (!isBookedByMe && seatsLeft === 0)}
+                              onClick={() => handleToggleSeatClick(car.id)}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer disabled:opacity-50 shrink-0 ${
+                                isBookedByMe
+                                  ? 'bg-[#FFF9EB] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200 border border-[#6D2932]/40 hover:bg-red-50'
+                                  : 'bg-[#6D2932] text-[#FFF9EB] hover:bg-[#541C24] shadow-2xs'
+                              }`}
+                            >
+                              {togglingCarId === car.id
+                                ? '...'
+                                : isBookedByMe
+                                ? 'Libérer ma place'
+                                : 'Réserver ma place'}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );

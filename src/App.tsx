@@ -248,6 +248,7 @@ export default function App() {
     return true;
   });
   const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
+  const [openSupportDirectly, setOpenSupportDirectly] = useState(false);
   const [isEditGroupOpen, setIsEditGroupOpen] = useState(false);
   const [isMembersListOpen, setIsMembersListOpen] = useState(false);
   const [eventIdForTask, setEventIdForTask] = useState<string | null>(null);
@@ -1482,13 +1483,18 @@ export default function App() {
     }
   };
 
-  const handleToggleCarpoolSeat = async (eventId: string, carpoolId: string) => {
+  const handleToggleCarpoolSeat = async (
+    eventId: string,
+    carpoolId: string,
+    targetUser?: { userId: string; userName: string; userAvatar?: string }
+  ) => {
     if (!currentUser) return;
-    const res = await api.toggleCarpoolSeat(eventId, carpoolId, {
+    const participant = targetUser || {
       userId: currentUser.id,
       userName: currentUser.name || currentUser.firstName || 'Passager',
       userAvatar: currentUser.avatar,
-    });
+    };
+    const res = await api.toggleCarpoolSeat(eventId, carpoolId, participant);
     if (Array.isArray(res.carpools)) {
       setEvents((prev) =>
         prev.map((e) => (e.id === eventId ? { ...e, carpools: res.carpools } : e))
@@ -2011,6 +2017,43 @@ export default function App() {
       await api.unclaimTask(taskId);
     } catch (err) {
       console.error('Error unclaiming task in PostgreSQL:', err);
+    }
+  };
+
+  const handleAssignTask = async (taskId: string, targetUserId: string | null) => {
+    if (!targetUserId) {
+      await handleUnclaimTask(taskId);
+      return;
+    }
+    const targetMember = activeGroup?.members?.find((m) => m.userId === targetUserId);
+    const assignedName =
+      targetMember?.name ||
+      targetMember?.firstName ||
+      (currentUser?.id === targetUserId
+        ? currentUser.name || currentUser.firstName || 'Membre'
+        : 'Membre');
+    const assignedAvatar =
+      targetMember?.avatar ||
+      (currentUser?.id === targetUserId ? currentUser.avatar : undefined) ||
+      null;
+
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              assignedToId: targetUserId,
+              assignedToName: assignedName,
+              assignedToAvatar: assignedAvatar,
+            }
+          : t
+      )
+    );
+
+    try {
+      await api.claimTask(taskId, targetUserId);
+    } catch (err) {
+      console.error('Error assigning task in PostgreSQL:', err);
     }
   };
 
@@ -3214,6 +3257,7 @@ export default function App() {
                   onToggleCompleteTask={handleToggleTaskComplete}
                   onClaimTask={handleClaimTask}
                   onUnclaimTask={handleUnclaimTask}
+                  onAssignTask={handleAssignTask}
                   onDeleteTask={handleDeleteTask}
                   onAddCarpool={handleAddCarpool}
                   onToggleCarpoolSeat={handleToggleCarpoolSeat}
@@ -3356,7 +3400,12 @@ export default function App() {
       {/* Profile Modal */}
       <ProfileModal
         isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
+        onClose={() => {
+          setIsProfileOpen(false);
+          setOpenSupportDirectly(false);
+        }}
+        openContactSupportDirectly={openSupportDirectly}
+        onResetDirectSupport={() => setOpenSupportDirectly(false)}
         currentUser={currentUser || {
           id: 'temp',
           name: 'Invité',
@@ -3445,6 +3494,10 @@ export default function App() {
           setActiveGroupId(groupId);
         }}
         onOpenAddFriends={() => setIsFriendsOpen(true)}
+        onOpenSupport={() => {
+          setOpenSupportDirectly(true);
+          setIsProfileOpen(true);
+        }}
       />
 
       {/* Create Group Modal */}

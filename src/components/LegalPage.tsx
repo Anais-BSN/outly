@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Scale,
   ArrowLeft,
@@ -21,6 +21,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({
   isDarkMode,
 }) => {
   const [activeDoc, setActiveDoc] = useState<LegalDocType>(initialDoc);
+  const tabRefs = useRef<Partial<Record<LegalDocType, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
     setActiveDoc(initialDoc);
@@ -28,6 +29,17 @@ export const LegalPage: React.FC<LegalPageProps> = ({
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    const frameId = requestAnimationFrame(() => {
+      const activeTabEl = tabRefs.current[activeDoc];
+      if (activeTabEl) {
+        activeTabEl.scrollIntoView({
+          behavior: 'smooth',
+          inline: 'center',
+          block: 'nearest',
+        });
+      }
+    });
+    return () => cancelAnimationFrame(frameId);
   }, [activeDoc]);
 
   const tabs: Array<{ id: LegalDocType; label: string; icon: React.ReactNode }> = [
@@ -77,13 +89,16 @@ export const LegalPage: React.FC<LegalPageProps> = ({
         </div>
 
         {/* Tab switcher */}
-        <div className="flex items-center justify-center gap-1.5 p-1.5 rounded-2xl bg-[#E8D8C4]/50 dark:bg-zinc-900 border border-[#C7B7A3]/50 dark:border-zinc-800 max-w-2xl mx-auto overflow-x-auto no-scrollbar">
+        <div className="flex items-center sm:justify-center gap-1.5 p-1.5 rounded-2xl bg-[#E8D8C4]/50 dark:bg-zinc-900 border border-[#C7B7A3]/50 dark:border-zinc-800 max-w-2xl mx-auto overflow-x-auto no-scrollbar scroll-smooth">
           {tabs.map((tab) => (
             <button
               key={tab.id}
+              ref={(el) => {
+                tabRefs.current[tab.id] = el;
+              }}
               type="button"
               onClick={() => setActiveDoc(tab.id)}
-              className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
+              className={`sm:flex-1 shrink-0 py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
                 activeDoc === tab.id
                   ? 'bg-[#6D2932] text-[#FFF9EB] shadow-xs'
                   : 'text-[#27272A]/70 dark:text-zinc-400 hover:text-[#6D2932] hover:bg-[#FFF9EB] dark:hover:bg-zinc-800'

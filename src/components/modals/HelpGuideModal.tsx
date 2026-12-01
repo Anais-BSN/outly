@@ -20,33 +20,33 @@ const GUIDE_STEPS = [
     number: 1,
     title: 'Crée ton groupe d’amis',
     description:
-      'Ouvre un espace privé pour ta bande, un week-end ou un voyage, puis invite tes proches par lien, @pseudo ou e-mail.',
+      'Ouvre un espace privé pour tes amis, un week-end ou un voyage, puis invite tes proches par lien, @pseudo ou e-mail.',
     icon: Users,
   },
   {
     number: 2,
-    title: 'Planifie une sortie dans l’Agenda',
+    title: 'Planifie une sortie dans l’agenda',
     description:
-      'Ajoute un événement avec date, lieu et couverture. Clique dessus pour ouvrir sa fiche complète (décompte, présence avec ou sans compte, duplication).',
+      'Ajoute un événement et clique dessus pour avoir accès à toutes les informations.',
     icon: Calendar,
   },
   {
     number: 3,
-    title: 'Vote facilement aux Sondages',
+    title: 'Vote facilement grâce aux sondages',
     description:
-      'Compare plusieurs dates ou idées d’activités en un clin d’œil et transforme directement le choix gagnant en événement.',
+      'Compare plusieurs dates ou idées d’activités et transforme directement le choix gagnant en événement.',
     icon: BarChart2,
   },
   {
     number: 4,
     title: 'Partage matériel, covoiturage & frais',
     description:
-      'Répartis qui apporte quoi, propose ta voiture ou réserve une place, partage vos playlists et suis les dépenses de chacun sans prise de tête.',
+      'Répartis qui apporte quoi, qui va dans quelle voiture, partage vos playlists et suis les dépenses de chacun sans prise de tête.',
     icon: Package,
   },
   {
     number: 5,
-    title: 'Retrouve vos souvenirs dans la Galerie',
+    title: 'Retrouve vos souvenirs dans la galerie',
     description:
       'Importe les photos de chaque sortie ou partage-les dans la discussion : tout est centralisé et téléchargeable en un geste.',
     icon: ImageIcon,

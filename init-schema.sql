@@ -387,3 +387,24 @@ CREATE TABLE IF NOT EXISTS daily_visits (
     visit_count INTEGER NOT NULL DEFAULT 0,
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- ====================================================================
+-- 21. Table: support_messages (Messagerie Contact & Aide <-> AdminSite)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS support_messages (
+    id VARCHAR(100) PRIMARY KEY,
+    user_id VARCHAR(100) NOT NULL,
+    user_name VARCHAR(255) DEFAULT '',
+    user_email VARCHAR(255) DEFAULT '',
+    user_avatar TEXT DEFAULT '',
+    sender_role VARCHAR(20) NOT NULL DEFAULT 'user',
+    sender_id VARCHAR(100) NOT NULL,
+    sender_name VARCHAR(255) DEFAULT '',
+    content TEXT NOT NULL,
+    read_by_user BOOLEAN DEFAULT FALSE,
+    read_by_admin BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_support_messages_user_created ON support_messages(user_id, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_support_messages_unread_admin ON support_messages(read_by_admin, sender_role);
