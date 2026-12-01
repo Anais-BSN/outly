@@ -5,6 +5,9 @@ import {
   Group,
   GroupMember,
   EventItem,
+  EventCarpool,
+  EventPlaylist,
+  PublicEventSummary,
   ChatMessage,
   Poll,
   GalleryItem,
@@ -450,6 +453,109 @@ export const api = {
     return request<{ success: boolean }>(`/events/${eventId}/rsvp`, {
       method: 'PUT',
       body: JSON.stringify({ userId, status }),
+    });
+  },
+
+  async addEventCarpool(
+    eventId: string,
+    data: {
+      driverId: string;
+      driverName?: string;
+      driverAvatar?: string;
+      carLabel?: string;
+      departureLocation?: string;
+      seatsTotal: number;
+      notes?: string;
+    }
+  ): Promise<{ carpool: EventCarpool; carpools: EventCarpool[] }> {
+    return request<{ carpool: EventCarpool; carpools: EventCarpool[] }>(`/events/${eventId}/carpools`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async toggleCarpoolSeat(
+    eventId: string,
+    carpoolId: string,
+    data: { userId: string; userName?: string; userAvatar?: string }
+  ): Promise<{ carpool: EventCarpool; carpools: EventCarpool[] }> {
+    return request<{ carpool: EventCarpool; carpools: EventCarpool[] }>(
+      `/events/${eventId}/carpools/${carpoolId}/toggle-seat`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async deleteEventCarpool(
+    eventId: string,
+    carpoolId: string
+  ): Promise<{ success: boolean; carpools: EventCarpool[] }> {
+    return request<{ success: boolean; carpools: EventCarpool[] }>(
+      `/events/${eventId}/carpools/${carpoolId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
+  async addEventPlaylist(
+    eventId: string,
+    data: { title: string; url: string; addedById?: string; addedByName?: string }
+  ): Promise<{ playlist: EventPlaylist; playlists: EventPlaylist[] }> {
+    return request<{ playlist: EventPlaylist; playlists: EventPlaylist[] }>(`/events/${eventId}/playlists`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteEventPlaylist(
+    eventId: string,
+    playlistId: string
+  ): Promise<{ success: boolean; playlists: EventPlaylist[] }> {
+    return request<{ success: boolean; playlists: EventPlaylist[] }>(
+      `/events/${eventId}/playlists/${playlistId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
+  async addEventGuest(
+    eventId: string,
+    data: { name: string; status: 'going' | 'maybe' | 'declined' }
+  ): Promise<{ success: boolean; eventId: string; groupId: string; member: GroupMember; rsvpStatus: string }> {
+    return request(`/events/${eventId}/guests`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getEventRsvpLink(eventId: string): Promise<{ token: string; url: string }> {
+    return request<{ token: string; url: string }>(`/events/${eventId}/rsvp-link`, {
+      method: 'POST',
+    });
+  },
+
+  async getPublicEventByToken(token: string): Promise<PublicEventSummary> {
+    return request<PublicEventSummary>(`/public/events/${encodeURIComponent(token)}`);
+  },
+
+  async submitPublicEventRsvp(
+    token: string,
+    data: { guestName: string; status: 'going' | 'maybe' | 'declined'; guestId?: string }
+  ): Promise<{
+    success: boolean;
+    guestId: string;
+    guestName: string;
+    status: string;
+    confirmedCount: number;
+    maybeCount: number;
+  }> {
+    return request(`/public/events/${encodeURIComponent(token)}/rsvp`, {
+      method: 'POST',
+      body: JSON.stringify(data),
     });
   },
 

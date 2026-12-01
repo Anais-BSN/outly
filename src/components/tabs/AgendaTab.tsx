@@ -22,12 +22,15 @@ import {
   Check,
   UserCheck,
   X,
-  History
+  History,
+  Copy
 } from 'lucide-react';
-import { EventItem, UserProfile, GroupMember, LogisticsTask } from '../../types';
-import { formatEventCardDate, getLocalDateString } from '../../utils/formatters';
+import { EventItem, UserProfile, GroupMember, LogisticsTask, GalleryItem, Expense } from '../../types';
+import { formatEventCardDate, formatEventCountdown, getLocalDateString } from '../../utils/formatters';
 import { exportToGoogleCalendar, downloadIcsFile } from '../../utils/calendarExport';
 import { EventHistoryModal } from '../modals/EventHistoryModal';
+import { EventDetailView } from '../EventDetailView';
+import { EventGuestInviteBox } from '../EventGuestInviteBox';
 
 interface AgendaTabProps {
   events: EventItem[];
@@ -35,16 +38,34 @@ interface AgendaTabProps {
   members: GroupMember[];
   groupId: string;
   tasks?: LogisticsTask[];
+  galleryItems?: GalleryItem[];
+  expenses?: Expense[];
   onOpenCreateEvent: (date?: string) => void;
   onOpenCalendarView: () => void;
   onRsvp: (eventId: string, status: 'going' | 'maybe' | 'declined') => void;
+  onUpdateMemberRsvp?: (eventId: string, userId: string, status: 'going' | 'maybe' | 'declined') => void;
   onEditEvent?: (event: EventItem) => void;
+  onDuplicateEvent?: (event: EventItem) => void;
   onDeleteEvent?: (eventId: string) => void;
   onOpenAddTask?: (eventId?: string) => void;
   onToggleCompleteTask?: (taskId: string) => void;
   onClaimTask?: (taskId: string) => void;
   onUnclaimTask?: (taskId: string) => void;
   onDeleteTask?: (taskId: string) => void;
+  onAddCarpool?: (
+    eventId: string,
+    data: { carLabel: string; departureLocation: string; seatsTotal: number; notes?: string }
+  ) => Promise<void>;
+  onToggleCarpoolSeat?: (eventId: string, carpoolId: string) => Promise<void>;
+  onDeleteCarpool?: (eventId: string, carpoolId: string) => Promise<void>;
+  onAddPlaylist?: (eventId: string, data: { title: string; url: string }) => Promise<void>;
+  onDeletePlaylist?: (eventId: string, playlistId: string) => Promise<void>;
+  onAddEventGuest?: (eventId: string, name: string, status: 'going' | 'maybe') => Promise<void>;
+  onEventTokenGenerated?: (eventId: string, token: string) => void;
+  onUploadEventPhoto?: (imageUrl: string, eventId: string, caption?: string) => Promise<void> | void;
+  onOpenGalleryFiltered?: (eventId: string) => void;
+  onOpenExpensesTab?: () => void;
+  onViewImage?: (item: GalleryItem) => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
 
@@ -54,27 +75,58 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
   members,
   groupId,
   tasks = [],
+  galleryItems = [],
+  expenses = [],
   onOpenCreateEvent,
   onOpenCalendarView,
   onRsvp,
+  onUpdateMemberRsvp,
   onEditEvent,
+  onDuplicateEvent,
   onDeleteEvent,
   onOpenAddTask,
   onToggleCompleteTask,
   onClaimTask,
   onUnclaimTask,
   onDeleteTask,
+  onAddCarpool,
+  onToggleCarpoolSeat,
+  onDeleteCarpool,
+  onAddPlaylist,
+  onDeletePlaylist,
+  onAddEventGuest,
+  onEventTokenGenerated,
+  onUploadEventPhoto,
+  onOpenGalleryFiltered,
+  onOpenExpensesTab,
+  onViewImage,
   onViewAvatar,
 }) => {
   const safeEvents = Array.isArray(events) ? events.filter(Boolean) : [];
   const safeMembers = Array.isArray(members) ? members.filter(Boolean) : [];
   const [activeSubView, setActiveSubView] = useState<'events' | 'teams_scheduler'>('events');
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(getLocalDateString(new Date()));
   const [availabilityData, setAvailabilityData] = useState<any>(null);
   const [loadingAvailability, setLoadingAvailability] = useState(false);
 
-  // Modal / State for Attendee Details
-  const [viewingAttendeesEvent, setViewingAttendeesEvent] = useState<EventItem | null>(null);
+  // Modal / State for Attendee Details (stocké par ID pour rester synchronisé en temps réel)
+  const [viewingAttendeesEventId, setViewingAttendeesEventId] = useState<string | null>(null);
+  const viewingAttendeesEvent = useMemo(
+    () => (viewingAttendeesEventId ? safeEvents.find((e) => e.id === viewingAttendeesEventId) || null : null),
+    [viewingAttendeesEventId, safeEvents]
+  );
+
+  // Réinitialiser la vue détaillée lorsqu'on change de groupe
+  useEffect(() => {
+    setSelectedEventId(null);
+    setViewingAttendeesEventId(null);
+  }, [groupId]);
+
+  const selectedEvent = useMemo(
+    () => (selectedEventId ? safeEvents.find((e) => e.id === selectedEventId) || null : null),
+    [selectedEventId, safeEvents]
+  );
 
   // State for Event History Modal
   const [isEventHistoryOpen, setIsEventHistoryOpen] = useState(false);
@@ -239,6 +291,43 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
     const dateObj = new Date(y, m - 1, d + 1);
     setSelectedDate(getLocalDateString(dateObj));
   };
+
+  // Vue détaillée d'un événement (En-tête clair + Mini tableau de bord)
+  if (selectedEvent) {
+    return (
+      <EventDetailView
+        event={selectedEvent}
+        currentUser={currentUser}
+        members={safeMembers}
+        tasks={tasks}
+        galleryItems={galleryItems}
+        expenses={expenses}
+        onBack={() => setSelectedEventId(null)}
+        onRsvp={onRsvp}
+        onUpdateMemberRsvp={onUpdateMemberRsvp}
+        onEditEvent={onEditEvent}
+        onDuplicateEvent={onDuplicateEvent}
+        onDeleteEvent={onDeleteEvent}
+        onOpenAddTask={onOpenAddTask}
+        onToggleCompleteTask={onToggleCompleteTask}
+        onClaimTask={onClaimTask}
+        onUnclaimTask={onUnclaimTask}
+        onDeleteTask={onDeleteTask}
+        onAddCarpool={onAddCarpool}
+        onToggleCarpoolSeat={onToggleCarpoolSeat}
+        onDeleteCarpool={onDeleteCarpool}
+        onAddPlaylist={onAddPlaylist}
+        onDeletePlaylist={onDeletePlaylist}
+        onAddEventGuest={onAddEventGuest}
+        onEventTokenGenerated={onEventTokenGenerated}
+        onUploadEventPhoto={onUploadEventPhoto}
+        onOpenGalleryFiltered={onOpenGalleryFiltered}
+        onOpenExpensesTab={onOpenExpensesTab}
+        onViewImage={onViewImage}
+        onViewAvatar={onViewAvatar}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16 px-4 sm:px-6 pt-4">
@@ -465,12 +554,14 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                   const goingCount = Object.values(event.rsvp || {}).filter((s) => s === 'going').length;
                   const eventTasks = (Array.isArray(tasks) ? tasks : []).filter((t) => t && t.eventId === event.id);
                   const isOrgExpanded = expandedOrganisationEventId === event.id;
+                  const countdown = formatEventCountdown(event.startDateTime, event.endDateTime, event);
 
                   return (
                     <div
                       key={event.id}
                       id={`event-card-${event.id}`}
-                      className="bg-[#E8D8C4] dark:bg-[#27272A] rounded-2xl p-4 border border-[#C7B7A3] dark:border-zinc-700 shadow-xs hover:shadow-md transition-all flex flex-col justify-between space-y-3"
+                      onClick={() => setSelectedEventId(event.id)}
+                      className="bg-[#E8D8C4] dark:bg-[#27272A] rounded-2xl p-4 border border-[#C7B7A3] dark:border-zinc-700 shadow-xs hover:shadow-md hover:border-[#6D2932]/50 transition-all flex flex-col justify-between space-y-3 cursor-pointer"
                     >
                       <div className="space-y-3">
                         {/* Title, Circular Thumbnail & Actions */}
@@ -491,9 +582,16 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                             )}
 
                             <div className="min-w-0">
-                              <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] leading-snug truncate">
-                                {typeof event.title === 'string' ? event.title : 'Événement'}
-                              </h4>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] leading-snug truncate">
+                                  {typeof event.title === 'string' ? event.title : 'Événement'}
+                                </h4>
+                                {countdown.label && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF9EB] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200 border border-[#C7B7A3]/70 dark:border-zinc-700 shrink-0">
+                                    {countdown.label}
+                                  </span>
+                                )}
+                              </div>
                               <span className="text-[10px] text-[#27272A]/70 dark:text-zinc-400">
                                 Par {typeof event.organizerName === 'string' ? event.organizerName : 'Organisateur'}
                               </span>
@@ -501,9 +599,20 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                           </div>
 
                           {/* Actions */}
-                          <div className="flex items-center gap-1 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
+                            {onDuplicateEvent && (
+                              <button
+                                type="button"
+                                onClick={() => onDuplicateEvent(event)}
+                                title="Dupliquer cet événement"
+                                className="p-1.5 rounded-lg text-[#6D2932] dark:text-zinc-300 hover:bg-[#FFF9EB]/80 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {onEditEvent && (
                               <button
+                                type="button"
                                 onClick={() => onEditEvent(event)}
                                 title="Modifier l'événement"
                                 className="p-1.5 rounded-lg text-[#6D2932] dark:text-zinc-300 hover:bg-[#FFF9EB]/80 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
@@ -513,6 +622,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                             )}
                             {onDeleteEvent && (
                               <button
+                                type="button"
                                 onClick={() => {
                                   if (window.confirm(`Voulez-vous supprimer l'événement "${event.title}" ?`)) {
                                     onDeleteEvent(event.id);
@@ -547,6 +657,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                                 href={event.gpsUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
                                 className="text-[#6D2932] dark:text-amber-300 hover:underline shrink-0"
                               >
                                 <ExternalLink className="w-3 h-3 inline" />
@@ -564,19 +675,31 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                       </div>
 
                       {/* Footer: RSVPs & Attendance Action & Organisation */}
-                      <div className="pt-3 border-t border-[#C7B7A3]/50 dark:border-zinc-700 space-y-2.5">
-                        {/* Clickable Attendee Count */}
-                        <div className="flex items-center justify-between text-xs">
+                      <div
+                        className="pt-3 border-t border-[#C7B7A3]/50 dark:border-zinc-700 space-y-2.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {/* Clickable Attendee Count & Detail link */}
+                        <div className="flex items-center justify-between gap-2 text-xs">
                           <button
                             type="button"
-                            onClick={() => setViewingAttendeesEvent(event)}
+                            onClick={() => setViewingAttendeesEventId(event.id)}
                             className="font-bold text-[#6D2932] dark:text-amber-200 hover:underline flex items-center gap-1 cursor-pointer"
                             title="Voir la liste détaillée des présences"
                           >
                             <Users className="w-3.5 h-3.5" />
                             <span>
-                              {`${goingCount} participant${goingCount > 1 ? 's' : ''} confirmé${goingCount > 1 ? 's' : ''} (voir le détail)`}
+                              {`${goingCount} confirmé${goingCount > 1 ? 's' : ''}`}
                             </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEventId(event.id)}
+                            className="font-bold text-[#6D2932] dark:text-amber-200 hover:underline flex items-center gap-0.5 cursor-pointer"
+                          >
+                            <span>Tableau de bord</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
 
@@ -834,13 +957,27 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                   return (
                     <div
                       key={event.id}
-                      className="p-3.5 rounded-2xl bg-[#E8D8C4]/60 dark:bg-[#27272A]/80 border border-[#C7B7A3]/60 dark:border-zinc-700/80 shadow-xs flex flex-col justify-between space-y-2 hover:border-[#6D2932]/40 transition-colors"
+                      onClick={() => setSelectedEventId(event.id)}
+                      className="p-3.5 rounded-2xl bg-[#E8D8C4]/60 dark:bg-[#27272A]/80 border border-[#C7B7A3]/60 dark:border-zinc-700/80 shadow-xs flex flex-col justify-between space-y-2 hover:border-[#6D2932]/60 transition-colors cursor-pointer"
                     >
                       <div className="space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
                           <h5 className="text-xs sm:text-sm font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] truncate">
                             {typeof event.title === 'string' ? event.title : 'Événement'}
                           </h5>
+                          {onDuplicateEvent && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDuplicateEvent(event);
+                              }}
+                              title="Refaire cet événement"
+                              className="p-1 rounded-lg text-[#6D2932] dark:text-amber-200 hover:bg-[#FFF9EB] dark:hover:bg-zinc-700 transition-colors cursor-pointer shrink-0"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          )}
                         </div>
                         <div className="flex items-center gap-1 text-[11px] text-[#27272A]/80 dark:text-zinc-300">
                           <Clock className="w-3 h-3 text-[#6D2932] dark:text-amber-300 shrink-0" />
@@ -861,12 +998,15 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                       <div className="pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-700 flex items-center justify-between text-[11px]">
                         <button
                           type="button"
-                          onClick={() => setViewingAttendeesEvent(event)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewingAttendeesEventId(event.id);
+                          }}
                           className="font-bold text-[#6D2932] dark:text-amber-200 hover:underline flex items-center gap-1 cursor-pointer"
                           title="Voir la liste détaillée des présences"
                         >
                           <Users className="w-3 h-3" />
-                          <span>{`${goingCount} participant${goingCount > 1 ? 's' : ''} (voir le détail)`}</span>
+                          <span>{`${goingCount} participant${goingCount > 1 ? 's' : ''}`}</span>
                         </button>
                         {userRsvp === 'going' && (
                           <span className="text-emerald-600 dark:text-emerald-400 font-bold text-[10px] flex items-center gap-0.5">
@@ -892,15 +1032,16 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
         members={safeMembers}
         currentUser={currentUser}
         onRsvp={onRsvp}
-        onViewAttendees={(ev) => setViewingAttendeesEvent(ev)}
+        onViewAttendees={(ev) => setViewingAttendeesEventId(ev.id)}
+        onSelectEvent={(ev) => setSelectedEventId(ev.id)}
       />
 
-      {/* ATTENDEES BREAKDOWN MODAL - SINGLE CLEAN UNIFIED LIST */}
+      {/* ATTENDEES BREAKDOWN MODAL - SINGLE CLEAN UNIFIED LIST + INVITÉ SANS COMPTE */}
       {viewingAttendeesEvent && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-xs animate-fade-in"
-            onClick={() => setViewingAttendeesEvent(null)}
+            onClick={() => setViewingAttendeesEventId(null)}
           />
 
           <div className="relative w-full max-w-md bg-[#FFF9EB] dark:bg-[#18181B] rounded-3xl shadow-2xl border border-[#C7B7A3]/60 dark:border-zinc-800 p-5 sm:p-6 z-10 max-h-[90vh] overflow-y-auto custom-scrollbar animate-scale-in space-y-4">
@@ -920,12 +1061,25 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
               </div>
 
               <button
-                onClick={() => setViewingAttendeesEvent(null)}
+                onClick={() => setViewingAttendeesEventId(null)}
                 className="p-1.5 rounded-full text-[#27272A] dark:text-zinc-400 hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Option Ajouter un invité sans compte directement dans la gestion des participants */}
+            {onAddEventGuest && (
+              <EventGuestInviteBox
+                eventId={viewingAttendeesEvent.id}
+                eventTitle={viewingAttendeesEvent.title}
+                initialToken={viewingAttendeesEvent.publicRsvpToken}
+                onAddManualGuest={(name, status) => onAddEventGuest(viewingAttendeesEvent.id, name, status)}
+                onTokenGenerated={(token) =>
+                  onEventTokenGenerated && onEventTokenGenerated(viewingAttendeesEvent.id, token)
+                }
+              />
+            )}
 
             {/* Single clean list of all group members with discreet status badges */}
             {(() => {
@@ -953,6 +1107,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                     const uid = m.userId || m.id;
                     const rsvpStatus = rsvps[uid];
                     const memberName = m.name || m.firstName || 'Membre';
+                    const isVirt = Boolean(m.isVirtual || uid.startsWith('user-virt-'));
 
                     return (
                       <div
@@ -972,14 +1127,57 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                             className="w-8 h-8 rounded-full object-cover ring-1 ring-[#C7B7A3]/60 cursor-pointer hover:scale-105 transition-transform shrink-0"
                             referrerPolicy="no-referrer"
                           />
-                          <span className="text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] truncate">
-                            {memberName}
-                          </span>
+                          <div className="min-w-0">
+                            <span className="text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] truncate block">
+                              {memberName}
+                            </span>
+                            {isVirt && (
+                              <span className="text-[9px] font-bold text-[#6D2932] dark:text-amber-200">
+                                Invité sans compte
+                              </span>
+                            )}
+                          </div>
                         </div>
 
                         {/* Discreet Status Badge */}
                         <div className="shrink-0">
-                          {rsvpStatus === 'going' ? (
+                          {isVirt && onUpdateMemberRsvp ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => onUpdateMemberRsvp(viewingAttendeesEvent.id, uid, 'going')}
+                                className={`px-2 py-1 rounded-full text-[10px] font-bold cursor-pointer ${
+                                  rsvpStatus === 'going'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-[#E8D8C4]/60 dark:bg-zinc-800 text-[#27272A]/70 dark:text-zinc-400'
+                                }`}
+                              >
+                                Oui
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateMemberRsvp(viewingAttendeesEvent.id, uid, 'maybe')}
+                                className={`px-2 py-1 rounded-full text-[10px] font-bold cursor-pointer ${
+                                  rsvpStatus === 'maybe'
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-[#E8D8C4]/60 dark:bg-zinc-800 text-[#27272A]/70 dark:text-zinc-400'
+                                }`}
+                              >
+                                ?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onUpdateMemberRsvp(viewingAttendeesEvent.id, uid, 'declined')}
+                                className={`px-2 py-1 rounded-full text-[10px] font-bold cursor-pointer ${
+                                  rsvpStatus === 'declined'
+                                    ? 'bg-zinc-600 text-white'
+                                    : 'bg-[#E8D8C4]/60 dark:bg-zinc-800 text-[#27272A]/70 dark:text-zinc-400'
+                                }`}
+                              >
+                                Non
+                              </button>
+                            </div>
+                          ) : rsvpStatus === 'going' ? (
                             <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 flex items-center gap-1">
                               <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                               <span>Confirmé</span>
@@ -1011,7 +1209,7 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
             <div className="pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-800 flex justify-end">
               <button
                 type="button"
-                onClick={() => setViewingAttendeesEvent(null)}
+                onClick={() => setViewingAttendeesEventId(null)}
                 className="px-4 py-2.5 rounded-xl border border-[#C7B7A3]/60 dark:border-zinc-700 bg-[#E8D8C4]/60 dark:bg-zinc-800 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] hover:bg-[#E8D8C4] dark:hover:bg-zinc-700 transition-all cursor-pointer"
               >
                 Fermer

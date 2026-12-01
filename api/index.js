@@ -585,8 +585,86 @@ apiRouter.use(async (req, _res, next) => {
   }
   next();
 });
+var toIsoDateString = (val) => {
+  if (val === null || val === void 0 || val === "") return null;
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? null : val.toISOString();
+  }
+  if (typeof val === "number" && !isNaN(val)) {
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? null : d.toISOString();
+  }
+  if (typeof val === "string") {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    const direct = new Date(trimmed);
+    if (!isNaN(direct.getTime())) return direct.toISOString();
+    if (trimmed.includes(" ") && !trimmed.includes("T")) {
+      const normalized = new Date(trimmed.replace(" ", "T"));
+      if (!isNaN(normalized.getTime())) return normalized.toISOString();
+    }
+    return trimmed;
+  }
+  return null;
+};
+var detectMusicPlatform = (url) => {
+  const lower = (url || "").toLowerCase();
+  if (lower.includes("spotify.com") || lower.includes("spoti.fi")) return "spotify";
+  if (lower.includes("deezer.com") || lower.includes("dzr.page.link")) return "deezer";
+  if (lower.includes("music.apple.com") || lower.includes("itunes.apple.com")) return "apple_music";
+  if (lower.includes("music.youtube.com") || lower.includes("youtube.com") || lower.includes("youtu.be")) return "youtube_music";
+  return "other";
+};
+var lot70ASchemaPromise = null;
+var ensureLot70ASchema = () => {
+  if (!lot70ASchemaPromise) {
+    lot70ASchemaPromise = (async () => {
+      try {
+        await query(`ALTER TABLE events ADD COLUMN IF NOT EXISTS public_rsvp_token VARCHAR(100);`);
+        await query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_events_public_rsvp_token ON events(public_rsvp_token) WHERE public_rsvp_token IS NOT NULL;`);
+        await query(`ALTER TABLE gallery_items ADD COLUMN IF NOT EXISTS event_id VARCHAR(100);`);
+        await query(`ALTER TABLE expenses ADD COLUMN IF NOT EXISTS event_id VARCHAR(100);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS event_carpools (
+            id VARCHAR(100) PRIMARY KEY,
+            event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+            group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+            driver_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+            driver_name VARCHAR(255) NOT NULL,
+            driver_avatar TEXT DEFAULT '',
+            car_label VARCHAR(255) DEFAULT '',
+            departure_location VARCHAR(255) DEFAULT '',
+            seats_total INTEGER NOT NULL DEFAULT 3,
+            passengers JSONB DEFAULT '[]'::jsonb,
+            notes TEXT DEFAULT '',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_event_carpools_event_id ON event_carpools(event_id);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS event_playlists (
+            id VARCHAR(100) PRIMARY KEY,
+            event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+            group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+            title VARCHAR(255) NOT NULL,
+            url TEXT NOT NULL,
+            platform VARCHAR(50) DEFAULT 'other',
+            added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+            added_by_name VARCHAR(255) DEFAULT '',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_event_playlists_event_id ON event_playlists(event_id);`);
+      } catch (err) {
+        console.error("Lot 70A schema migration warning:", err);
+      }
+    })();
+  }
+  return lot70ASchemaPromise;
+};
 (async () => {
   try {
+    await ensureLot70ASchema();
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255) UNIQUE;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_password_token VARCHAR(255);`);
@@ -2453,15 +2531,19 @@ apiRouter.get("/events", async (req, res) => {
     if (req.headers.accept?.includes("text/event-stream") || req.query.stream === "true") {
       return handleSseConnection(req, res);
     }
+    await ensureLot70ASchema();
     const groupId = req.query.groupId;
     const userId = req.query.userId;
     let sql = `
-      SELECT e.id, e.group_id as "groupId", e.title, e.start_datetime as "startDateTime",
-             e.end_datetime as "endDateTime", e.location, e.gps_url as "gpsUrl",
+      SELECT e.id, e.group_id as "groupId", e.title,
+             e.start_datetime as "startDateTime",
+             e.end_datetime as "endDateTime",
+             e.location, e.gps_url as "gpsUrl",
              e.description, e.banner_image as "bannerImage", e.organizer_id as "organizerId",
              COALESCE(u.name, 'Organisateur') as "organizerName",
              COALESCE(u.avatar, '') as "organizerAvatar",
-             e.reminder_24h as "reminder24h"
+             e.reminder_24h as "reminder24h",
+             e.public_rsvp_token as "publicRsvpToken"
       FROM events e
       LEFT JOIN users u ON e.organizer_id = u.id
     `;
@@ -2476,23 +2558,70 @@ apiRouter.get("/events", async (req, res) => {
     sql += ` ORDER BY e.start_datetime ASC`;
     const eventsRes = await query(sql, params);
     let rsvpRes = { rows: [] };
+    let carpoolsRes = { rows: [] };
+    let playlistsRes = { rows: [] };
     if (eventsRes.rows.length > 0) {
       const eventIds = eventsRes.rows.map((ev) => ev.id);
-      rsvpRes = await query(
-        `SELECT event_id as "eventId", user_id as "userId", status FROM event_rsvps WHERE event_id = ANY($1)`,
-        [eventIds]
-      );
+      const [rRes, cRes, pRes] = await Promise.all([
+        query(
+          `SELECT event_id as "eventId", user_id as "userId", status FROM event_rsvps WHERE event_id = ANY($1)`,
+          [eventIds]
+        ),
+        query(
+          `SELECT id, event_id as "eventId", group_id as "groupId", driver_id as "driverId",
+                  driver_name as "driverName", driver_avatar as "driverAvatar",
+                  car_label as "carLabel", departure_location as "departureLocation",
+                  seats_total as "seatsTotal", COALESCE(passengers, '[]'::jsonb) as passengers,
+                  notes, created_at as "createdAt"
+           FROM event_carpools
+           WHERE event_id = ANY($1)
+           ORDER BY created_at ASC`,
+          [eventIds]
+        ).catch(() => ({ rows: [] })),
+        query(
+          `SELECT id, event_id as "eventId", group_id as "groupId", title, url, platform,
+                  added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+           FROM event_playlists
+           WHERE event_id = ANY($1)
+           ORDER BY created_at ASC`,
+          [eventIds]
+        ).catch(() => ({ rows: [] }))
+      ]);
+      rsvpRes = rRes;
+      carpoolsRes = cRes;
+      playlistsRes = pRes;
     }
     const rsvpByEvent = {};
     for (const r of rsvpRes.rows) {
-      if (!rsvpByEvent[r.eventId]) {
-        rsvpByEvent[r.eventId] = {};
-      }
+      if (!rsvpByEvent[r.eventId]) rsvpByEvent[r.eventId] = {};
       rsvpByEvent[r.eventId][r.userId] = r.status;
+    }
+    const carpoolsByEvent = {};
+    for (const c of carpoolsRes.rows) {
+      if (!carpoolsByEvent[c.eventId]) carpoolsByEvent[c.eventId] = [];
+      carpoolsByEvent[c.eventId].push({
+        ...c,
+        seatsTotal: Number(c.seatsTotal) || 1,
+        passengers: Array.isArray(c.passengers) ? c.passengers : [],
+        createdAt: toIsoDateString(c.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }
+    const playlistsByEvent = {};
+    for (const p of playlistsRes.rows) {
+      if (!playlistsByEvent[p.eventId]) playlistsByEvent[p.eventId] = [];
+      playlistsByEvent[p.eventId].push({
+        ...p,
+        createdAt: toIsoDateString(p.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      });
     }
     const fullEvents = eventsRes.rows.map((ev) => ({
       ...ev,
-      rsvp: rsvpByEvent[ev.id] || {}
+      startDateTime: toIsoDateString(ev.startDateTime) || "",
+      endDateTime: toIsoDateString(ev.endDateTime) || void 0,
+      publicRsvpToken: ev.publicRsvpToken || void 0,
+      rsvp: rsvpByEvent[ev.id] || {},
+      carpools: carpoolsByEvent[ev.id] || [],
+      playlists: playlistsByEvent[ev.id] || []
     }));
     res.json(fullEvents);
   } catch (err) {
@@ -2502,6 +2631,7 @@ apiRouter.get("/events", async (req, res) => {
 });
 apiRouter.post("/events", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const {
       groupId,
       title,
@@ -2513,27 +2643,37 @@ apiRouter.post("/events", async (req, res) => {
       bannerImage,
       organizerId,
       reminder24h = true,
-      rsvp = {}
+      rsvp = {},
+      duplicateFromEventId
     } = req.body;
     if (!organizerId || organizerId === "user-me") {
       return res.status(401).json({ error: "Session non authentifi\xE9e" });
     }
+    const rawStart = startDateTime || req.body.start_datetime || req.body.startDate || req.body.date;
+    const rawEnd = endDateTime || req.body.end_datetime || req.body.endDate || null;
+    const normalizedStart = toIsoDateString(rawStart);
+    const normalizedEnd = toIsoDateString(rawEnd);
+    if (!normalizedStart) {
+      return res.status(400).json({ error: "La date de d\xE9but est requise et doit \xEAtre valide." });
+    }
     const eventId = `evt-${Date.now()}`;
+    const publicRsvpToken = `rsvp-${crypto.randomBytes(6).toString("hex")}`;
     await query(
-      `INSERT INTO events (id, group_id, title, start_datetime, end_datetime, location, gps_url, description, banner_image, organizer_id, reminder_24h)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      `INSERT INTO events (id, group_id, title, start_datetime, end_datetime, location, gps_url, description, banner_image, organizer_id, reminder_24h, public_rsvp_token)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         eventId,
         groupId,
         title,
-        startDateTime,
-        endDateTime || null,
+        normalizedStart,
+        normalizedEnd,
         location || "",
         gpsUrl || null,
         description || "",
         bannerImage || null,
         organizerId,
-        reminder24h
+        reminder24h,
+        publicRsvpToken
       ]
     );
     const initialRsvp = {
@@ -2548,23 +2688,88 @@ apiRouter.post("/events", async (req, res) => {
         [eventId, uId, st]
       );
     }
+    const copiedTasks = [];
+    const copiedPlaylists = [];
+    if (duplicateFromEventId && typeof duplicateFromEventId === "string") {
+      const sourceTasksRes = await query(
+        `SELECT title, quantity, category FROM logistics_tasks WHERE event_id = $1 ORDER BY created_at ASC`,
+        [duplicateFromEventId]
+      );
+      for (let i = 0; i < sourceTasksRes.rows.length; i++) {
+        const srcTask = sourceTasksRes.rows[i];
+        const newTaskId = `task-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+        await query(
+          `INSERT INTO logistics_tasks (id, group_id, event_id, title, quantity, assigned_to_id, completed, category, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, NULL, false, $6, $7, NOW())`,
+          [newTaskId, groupId, eventId, srcTask.title, srcTask.quantity || "1", srcTask.category || "Mat\xE9riel", organizerId]
+        );
+        const taskObj = {
+          id: newTaskId,
+          groupId,
+          eventId,
+          title: srcTask.title,
+          quantity: srcTask.quantity || "1",
+          assignedToId: null,
+          assignedToName: null,
+          assignedToAvatar: null,
+          completed: false,
+          category: srcTask.category || "Mat\xE9riel",
+          createdBy: organizerId,
+          createdAt: (/* @__PURE__ */ new Date()).toISOString()
+        };
+        copiedTasks.push(taskObj);
+        realtimeBroadcaster.broadcast({
+          type: "task:created",
+          groupId,
+          data: taskObj
+        });
+      }
+      const sourcePlaylistsRes = await query(
+        `SELECT title, url, platform, added_by_name FROM event_playlists WHERE event_id = $1 ORDER BY created_at ASC`,
+        [duplicateFromEventId]
+      ).catch(() => ({ rows: [] }));
+      for (let i = 0; i < sourcePlaylistsRes.rows.length; i++) {
+        const srcPl = sourcePlaylistsRes.rows[i];
+        const newPlId = `pl-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+        await query(
+          `INSERT INTO event_playlists (id, event_id, group_id, title, url, platform, added_by_id, added_by_name, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+          [newPlId, eventId, groupId, srcPl.title, srcPl.url, srcPl.platform || detectMusicPlatform(srcPl.url), organizerId, srcPl.added_by_name || ""]
+        );
+        copiedPlaylists.push({
+          id: newPlId,
+          eventId,
+          groupId,
+          title: srcPl.title,
+          url: srcPl.url,
+          platform: srcPl.platform || detectMusicPlatform(srcPl.url),
+          addedById: organizerId,
+          addedByName: srcPl.added_by_name || "",
+          createdAt: (/* @__PURE__ */ new Date()).toISOString()
+        });
+      }
+    }
     const userRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [organizerId]);
     const org = userRes.rows[0] || { name: "Organisateur", avatar: "" };
     const newEvent = {
       id: eventId,
       groupId,
       title,
-      startDateTime,
-      endDateTime,
-      location,
-      gpsUrl,
-      description,
-      bannerImage,
+      startDateTime: normalizedStart,
+      endDateTime: normalizedEnd || void 0,
+      location: location || "",
+      gpsUrl: gpsUrl || void 0,
+      description: description || "",
+      bannerImage: bannerImage || void 0,
       organizerId,
       organizerName: org.name,
       organizerAvatar: org.avatar,
       reminder24h,
-      rsvp: initialRsvp
+      publicRsvpToken,
+      rsvp: initialRsvp,
+      carpools: [],
+      playlists: copiedPlaylists,
+      copiedTasks
     };
     realtimeBroadcaster.broadcast({
       type: "event:created",
@@ -2579,6 +2784,7 @@ apiRouter.post("/events", async (req, res) => {
 });
 apiRouter.put("/events/:id", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const { id } = req.params;
     const {
       title,
@@ -2590,6 +2796,10 @@ apiRouter.put("/events/:id", async (req, res) => {
       bannerImage,
       reminder24h
     } = req.body;
+    const rawStart = startDateTime || req.body.start_datetime || req.body.startDate || req.body.date;
+    const rawEnd = endDateTime !== void 0 ? endDateTime : req.body.end_datetime ?? req.body.endDate;
+    const normalizedStart = rawStart ? toIsoDateString(rawStart) : null;
+    const normalizedEnd = rawEnd ? toIsoDateString(rawEnd) : null;
     const result = await query(
       `UPDATE events
        SET title = COALESCE($1, title),
@@ -2604,8 +2814,8 @@ apiRouter.put("/events/:id", async (req, res) => {
        RETURNING *`,
       [
         title,
-        startDateTime,
-        endDateTime || null,
+        normalizedStart,
+        normalizedEnd,
         location,
         gpsUrl || null,
         description,
@@ -2618,9 +2828,26 @@ apiRouter.put("/events/:id", async (req, res) => {
       return res.status(404).json({ error: "Event not found" });
     }
     const ev = result.rows[0];
-    const userRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [ev.organizer_id]);
+    const [userRes, rsvpRes, carpoolsRes, playlistsRes] = await Promise.all([
+      query(`SELECT name, avatar FROM users WHERE id = $1`, [ev.organizer_id]),
+      query(`SELECT user_id as "userId", status FROM event_rsvps WHERE event_id = $1`, [id]),
+      query(
+        `SELECT id, event_id as "eventId", group_id as "groupId", driver_id as "driverId",
+                driver_name as "driverName", driver_avatar as "driverAvatar",
+                car_label as "carLabel", departure_location as "departureLocation",
+                seats_total as "seatsTotal", COALESCE(passengers, '[]'::jsonb) as passengers,
+                notes, created_at as "createdAt"
+         FROM event_carpools WHERE event_id = $1 ORDER BY created_at ASC`,
+        [id]
+      ).catch(() => ({ rows: [] })),
+      query(
+        `SELECT id, event_id as "eventId", group_id as "groupId", title, url, platform,
+                added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+         FROM event_playlists WHERE event_id = $1 ORDER BY created_at ASC`,
+        [id]
+      ).catch(() => ({ rows: [] }))
+    ]);
     const org = userRes.rows[0] || { name: "Organisateur", avatar: "" };
-    const rsvpRes = await query(`SELECT user_id as "userId", status FROM event_rsvps WHERE event_id = $1`, [id]);
     const rsvp = {};
     for (const r of rsvpRes.rows) {
       rsvp[r.userId] = r.status;
@@ -2629,17 +2856,28 @@ apiRouter.put("/events/:id", async (req, res) => {
       id: ev.id,
       groupId: ev.group_id,
       title: ev.title,
-      startDateTime: ev.start_datetime,
-      endDateTime: ev.end_datetime,
-      location: ev.location,
-      gpsUrl: ev.gps_url,
-      description: ev.description,
-      bannerImage: ev.banner_image,
+      startDateTime: toIsoDateString(ev.start_datetime) || "",
+      endDateTime: toIsoDateString(ev.end_datetime) || void 0,
+      location: ev.location || "",
+      gpsUrl: ev.gps_url || void 0,
+      description: ev.description || "",
+      bannerImage: ev.banner_image || void 0,
       organizerId: ev.organizer_id,
       organizerName: org.name,
       organizerAvatar: org.avatar,
       reminder24h: ev.reminder_24h,
-      rsvp
+      publicRsvpToken: ev.public_rsvp_token || void 0,
+      rsvp,
+      carpools: carpoolsRes.rows.map((c) => ({
+        ...c,
+        seatsTotal: Number(c.seatsTotal) || 1,
+        passengers: Array.isArray(c.passengers) ? c.passengers : [],
+        createdAt: toIsoDateString(c.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      })),
+      playlists: playlistsRes.rows.map((p) => ({
+        ...p,
+        createdAt: toIsoDateString(p.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      }))
     };
     realtimeBroadcaster.broadcast({
       type: "event:updated",
@@ -2693,6 +2931,492 @@ apiRouter.put("/events/:id/rsvp", async (req, res) => {
     res.json({ success: true, eventId: id, userId, status });
   } catch (err) {
     console.error("Error in PUT /events/:id/rsvp:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+var fetchEventCarpools = async (eventId) => {
+  const res = await query(
+    `SELECT id, event_id as "eventId", group_id as "groupId", driver_id as "driverId",
+            driver_name as "driverName", driver_avatar as "driverAvatar",
+            car_label as "carLabel", departure_location as "departureLocation",
+            seats_total as "seatsTotal", COALESCE(passengers, '[]'::jsonb) as passengers,
+            notes, created_at as "createdAt"
+     FROM event_carpools
+     WHERE event_id = $1
+     ORDER BY created_at ASC`,
+    [eventId]
+  );
+  return res.rows.map((c) => ({
+    ...c,
+    seatsTotal: Number(c.seatsTotal) || 1,
+    passengers: Array.isArray(c.passengers) ? c.passengers : [],
+    createdAt: toIsoDateString(c.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+  }));
+};
+var fetchEventPlaylists = async (eventId) => {
+  const res = await query(
+    `SELECT id, event_id as "eventId", group_id as "groupId", title, url, platform,
+            added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+     FROM event_playlists
+     WHERE event_id = $1
+     ORDER BY created_at ASC`,
+    [eventId]
+  );
+  return res.rows.map((p) => ({
+    ...p,
+    createdAt: toIsoDateString(p.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+  }));
+};
+apiRouter.post("/events/:id/carpools", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId } = req.params;
+    const {
+      driverId,
+      driverName,
+      driverAvatar,
+      carLabel = "",
+      departureLocation = "",
+      seatsTotal = 3,
+      notes = ""
+    } = req.body;
+    if (!driverId || driverId === "user-me") {
+      return res.status(401).json({ error: "Session non authentifi\xE9e" });
+    }
+    const evRes = await query(`SELECT group_id as "groupId" FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
+    }
+    const groupId = evRes.rows[0].groupId;
+    const uRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [driverId]);
+    const finalDriverName = (driverName || uRes.rows[0]?.name || "Conducteur").trim();
+    const finalDriverAvatar = driverAvatar || uRes.rows[0]?.avatar || "";
+    const clampedSeats = Math.max(1, Math.min(12, parseInt(String(seatsTotal), 10) || 3));
+    const carpoolId = `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await query(
+      `INSERT INTO event_carpools (id, event_id, group_id, driver_id, driver_name, driver_avatar, car_label, departure_location, seats_total, passengers, notes, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, '[]'::jsonb, $10, NOW())`,
+      [
+        carpoolId,
+        eventId,
+        groupId,
+        driverId,
+        finalDriverName,
+        finalDriverAvatar,
+        String(carLabel || "").trim(),
+        String(departureLocation || "").trim(),
+        clampedSeats,
+        String(notes || "").trim()
+      ]
+    );
+    const carpools = await fetchEventCarpools(eventId);
+    const carpool = carpools.find((c) => c.id === carpoolId);
+    realtimeBroadcaster.broadcast({
+      type: "event:carpools_updated",
+      groupId,
+      data: { eventId, groupId, carpools }
+    });
+    res.json({ carpool, carpools });
+  } catch (err) {
+    console.error("Error in POST /events/:id/carpools:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.put("/events/:id/carpools/:carpoolId/toggle-seat", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId, carpoolId } = req.params;
+    const { userId, userName, userAvatar } = req.body;
+    if (!userId || userId === "user-me") {
+      return res.status(401).json({ error: "Session non authentifi\xE9e" });
+    }
+    const cRes = await query(
+      `SELECT id, group_id as "groupId", driver_id as "driverId", seats_total as "seatsTotal", COALESCE(passengers, '[]'::jsonb) as passengers
+       FROM event_carpools WHERE id = $1 AND event_id = $2`,
+      [carpoolId, eventId]
+    );
+    if (cRes.rows.length === 0) {
+      return res.status(404).json({ error: "Voiture introuvable" });
+    }
+    const row = cRes.rows[0];
+    if (row.driverId === userId) {
+      return res.status(400).json({ error: "Vous \xEAtes d\xE9j\xE0 le conducteur de cette voiture." });
+    }
+    let passengers = Array.isArray(row.passengers) ? row.passengers : [];
+    const alreadyBooked = passengers.some((p) => p.userId === userId);
+    if (alreadyBooked) {
+      passengers = passengers.filter((p) => p.userId !== userId);
+    } else {
+      const totalSeats = Number(row.seatsTotal) || 1;
+      if (passengers.length >= totalSeats) {
+        return res.status(400).json({ error: "Toutes les places de cette voiture sont d\xE9j\xE0 r\xE9serv\xE9es." });
+      }
+      const uRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [userId]);
+      passengers = [
+        ...passengers,
+        {
+          userId,
+          userName: (userName || uRes.rows[0]?.name || "Passager").trim(),
+          userAvatar: userAvatar || uRes.rows[0]?.avatar || ""
+        }
+      ];
+    }
+    await query(`UPDATE event_carpools SET passengers = $1::jsonb WHERE id = $2`, [
+      JSON.stringify(passengers),
+      carpoolId
+    ]);
+    const carpools = await fetchEventCarpools(eventId);
+    const carpool = carpools.find((c) => c.id === carpoolId);
+    realtimeBroadcaster.broadcast({
+      type: "event:carpools_updated",
+      groupId: row.groupId,
+      data: { eventId, groupId: row.groupId, carpools }
+    });
+    res.json({ carpool, carpools });
+  } catch (err) {
+    console.error("Error in PUT /events/:id/carpools/:carpoolId/toggle-seat:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.delete("/events/:id/carpools/:carpoolId", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId, carpoolId } = req.params;
+    const existing = await query(`SELECT group_id as "groupId" FROM event_carpools WHERE id = $1`, [carpoolId]);
+    const groupId = existing.rows[0]?.groupId;
+    await query(`DELETE FROM event_carpools WHERE id = $1 AND event_id = $2`, [carpoolId, eventId]);
+    const carpools = await fetchEventCarpools(eventId);
+    if (groupId) {
+      realtimeBroadcaster.broadcast({
+        type: "event:carpools_updated",
+        groupId,
+        data: { eventId, groupId, carpools }
+      });
+    }
+    res.json({ success: true, carpools });
+  } catch (err) {
+    console.error("Error in DELETE /events/:id/carpools/:carpoolId:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/events/:id/playlists", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId } = req.params;
+    const { title, url, addedById, addedByName } = req.body;
+    const cleanTitle = String(title || "").trim();
+    let cleanUrl = String(url || "").trim();
+    if (!cleanTitle || !cleanUrl) {
+      return res.status(400).json({ error: "Le titre et le lien de la playlist sont requis." });
+    }
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      cleanUrl = `https://${cleanUrl}`;
+    }
+    const evRes = await query(`SELECT group_id as "groupId" FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
+    }
+    const groupId = evRes.rows[0].groupId;
+    let finalAddedByName = String(addedByName || "").trim();
+    if (!finalAddedByName && addedById) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [addedById]);
+      finalAddedByName = uRes.rows[0]?.name || "Membre";
+    }
+    const platform = detectMusicPlatform(cleanUrl);
+    const playlistId = `pl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await query(
+      `INSERT INTO event_playlists (id, event_id, group_id, title, url, platform, added_by_id, added_by_name, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+      [playlistId, eventId, groupId, cleanTitle, cleanUrl, platform, addedById || null, finalAddedByName]
+    );
+    const playlists = await fetchEventPlaylists(eventId);
+    const playlist = playlists.find((p) => p.id === playlistId);
+    realtimeBroadcaster.broadcast({
+      type: "event:playlists_updated",
+      groupId,
+      data: { eventId, groupId, playlists }
+    });
+    res.json({ playlist, playlists });
+  } catch (err) {
+    console.error("Error in POST /events/:id/playlists:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.delete("/events/:id/playlists/:playlistId", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId, playlistId } = req.params;
+    const existing = await query(`SELECT group_id as "groupId" FROM event_playlists WHERE id = $1`, [playlistId]);
+    const groupId = existing.rows[0]?.groupId;
+    await query(`DELETE FROM event_playlists WHERE id = $1 AND event_id = $2`, [playlistId, eventId]);
+    const playlists = await fetchEventPlaylists(eventId);
+    if (groupId) {
+      realtimeBroadcaster.broadcast({
+        type: "event:playlists_updated",
+        groupId,
+        data: { eventId, groupId, playlists }
+      });
+    }
+    res.json({ success: true, playlists });
+  } catch (err) {
+    console.error("Error in DELETE /events/:id/playlists/:playlistId:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/events/:id/guests", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId } = req.params;
+    const { name, firstName, status = "going", avatar = "/Avatar_Lapin.jpg", shares = 1 } = req.body;
+    const trimmedName = String(name || firstName || "").trim();
+    if (!trimmedName) {
+      return res.status(400).json({ error: "Le pr\xE9nom ou nom de l'invit\xE9 est requis." });
+    }
+    const validStatus = ["going", "maybe", "declined"].includes(status) ? status : "going";
+    const evRes = await query(`SELECT group_id as "groupId" FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
+    }
+    const groupId = evRes.rows[0].groupId;
+    const virtualUserId = `user-virt-${crypto.randomUUID()}`;
+    const cleanPrefix = trimmedName.toLowerCase().replace(/[^a-z0-9]/g, "") || "invite";
+    const randomHandle = `@${cleanPrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const dummyEmail = `${virtualUserId}@outlys.local`;
+    await query(
+      `INSERT INTO users (id, name, email, handle, avatar, shares, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
+      [virtualUserId, trimmedName, dummyEmail, randomHandle, avatar, shares || 1]
+    );
+    await query(
+      `INSERT INTO group_members (group_id, user_id, role, joined_at)
+       VALUES ($1, $2, 'member', NOW())`,
+      [groupId, virtualUserId]
+    );
+    await query(
+      `INSERT INTO event_rsvps (event_id, user_id, status)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (event_id, user_id) DO UPDATE SET status = EXCLUDED.status`,
+      [eventId, virtualUserId, validStatus]
+    );
+    const memberData = {
+      id: virtualUserId,
+      userId: virtualUserId,
+      firstName: trimmedName,
+      lastName: "",
+      name: trimmedName,
+      handle: randomHandle,
+      avatar,
+      shares: shares || 1,
+      role: "member",
+      isVirtual: true
+    };
+    realtimeBroadcaster.broadcast({
+      type: "group:member_added",
+      groupId,
+      data: { groupId, member: memberData }
+    });
+    realtimeBroadcaster.broadcast({
+      type: "event:rsvp",
+      groupId,
+      data: { eventId, userId: virtualUserId, status: validStatus }
+    });
+    res.json({
+      success: true,
+      eventId,
+      groupId,
+      member: memberData,
+      rsvpStatus: validStatus
+    });
+  } catch (err) {
+    console.error("Error in POST /events/:id/guests:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/events/:id/rsvp-link", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId } = req.params;
+    const evRes = await query(`SELECT id, public_rsvp_token as "token" FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
+    }
+    let token = evRes.rows[0].token;
+    if (!token) {
+      token = `rsvp-${crypto.randomBytes(6).toString("hex")}`;
+      await query(`UPDATE events SET public_rsvp_token = $1 WHERE id = $2`, [token, eventId]);
+    }
+    const baseUrl = getCleanAppUrl();
+    res.json({
+      token,
+      url: `${baseUrl}/rsvp/${token}`
+    });
+  } catch (err) {
+    console.error("Error in POST /events/:id/rsvp-link:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.get("/public/events/:token", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { token } = req.params;
+    const evRes = await query(
+      `SELECT e.id, e.group_id as "groupId", e.title,
+              e.start_datetime as "startDateTime", e.end_datetime as "endDateTime",
+              e.location, e.gps_url as "gpsUrl", e.description, e.banner_image as "bannerImage",
+              e.public_rsvp_token as "token",
+              COALESCE(g.name, 'Groupe Outlys') as "groupName",
+              COALESCE(u.name, 'Organisateur') as "organizerName"
+       FROM events e
+       LEFT JOIN groups g ON e.group_id = g.id
+       LEFT JOIN users u ON e.organizer_id = u.id
+       WHERE e.public_rsvp_token = $1
+       LIMIT 1`,
+      [token]
+    );
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "Lien d'invitation introuvable ou expir\xE9." });
+    }
+    const ev = evRes.rows[0];
+    const countsRes = await query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'going')::int as "confirmedCount",
+         COUNT(*) FILTER (WHERE status = 'maybe')::int as "maybeCount"
+       FROM event_rsvps
+       WHERE event_id = $1`,
+      [ev.id]
+    );
+    res.json({
+      id: ev.id,
+      title: ev.title,
+      startDateTime: toIsoDateString(ev.startDateTime) || "",
+      endDateTime: toIsoDateString(ev.endDateTime) || void 0,
+      location: ev.location || "",
+      gpsUrl: ev.gpsUrl || void 0,
+      description: ev.description || "",
+      bannerImage: ev.bannerImage || void 0,
+      groupName: ev.groupName,
+      organizerName: ev.organizerName,
+      confirmedCount: countsRes.rows[0]?.confirmedCount || 0,
+      maybeCount: countsRes.rows[0]?.maybeCount || 0,
+      token: ev.token
+    });
+  } catch (err) {
+    console.error("Error in GET /public/events/:token:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/public/events/:token/rsvp", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { token } = req.params;
+    const { guestName, status, guestId } = req.body;
+    const trimmedName = String(guestName || "").trim();
+    if (!trimmedName) {
+      return res.status(400).json({ error: "Merci d'indiquer votre pr\xE9nom." });
+    }
+    const validStatus = ["going", "maybe", "declined"].includes(status) ? status : "going";
+    const evRes = await query(
+      `SELECT id, group_id as "groupId", title FROM events WHERE public_rsvp_token = $1 LIMIT 1`,
+      [token]
+    );
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable ou lien expir\xE9." });
+    }
+    const ev = evRes.rows[0];
+    const groupId = ev.groupId;
+    let finalGuestId = null;
+    let isNewMember = false;
+    const avatar = "/Avatar_Lapin.jpg";
+    if (guestId && typeof guestId === "string" && guestId.startsWith("user-virt-")) {
+      const existingRes = await query(
+        `SELECT u.id FROM users u
+         JOIN group_members gm ON gm.user_id = u.id
+         WHERE u.id = $1 AND gm.group_id = $2`,
+        [guestId, groupId]
+      );
+      if (existingRes.rows.length > 0) {
+        finalGuestId = existingRes.rows[0].id;
+        await query(`UPDATE users SET name = $1 WHERE id = $2`, [trimmedName, finalGuestId]);
+      }
+    }
+    if (!finalGuestId) {
+      const sameNameRes = await query(
+        `SELECT u.id FROM users u
+         JOIN group_members gm ON gm.user_id = u.id
+         WHERE gm.group_id = $1 AND u.id LIKE 'user-virt-%' AND LOWER(TRIM(u.name)) = LOWER($2)
+         LIMIT 1`,
+        [groupId, trimmedName]
+      );
+      if (sameNameRes.rows.length > 0) {
+        finalGuestId = sameNameRes.rows[0].id;
+      }
+    }
+    let memberData = null;
+    if (!finalGuestId) {
+      finalGuestId = `user-virt-${crypto.randomUUID()}`;
+      const cleanPrefix = trimmedName.toLowerCase().replace(/[^a-z0-9]/g, "") || "invite";
+      const randomHandle = `@${cleanPrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const dummyEmail = `${finalGuestId}@outlys.local`;
+      await query(
+        `INSERT INTO users (id, name, email, handle, avatar, shares, created_at)
+         VALUES ($1, $2, $3, $4, $5, 1, NOW())`,
+        [finalGuestId, trimmedName, dummyEmail, randomHandle, avatar]
+      );
+      await query(
+        `INSERT INTO group_members (group_id, user_id, role, joined_at)
+         VALUES ($1, $2, 'member', NOW())`,
+        [groupId, finalGuestId]
+      );
+      isNewMember = true;
+      memberData = {
+        id: finalGuestId,
+        userId: finalGuestId,
+        firstName: trimmedName,
+        lastName: "",
+        name: trimmedName,
+        handle: randomHandle,
+        avatar,
+        shares: 1,
+        role: "member",
+        isVirtual: true
+      };
+    }
+    await query(
+      `INSERT INTO event_rsvps (event_id, user_id, status)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (event_id, user_id) DO UPDATE SET status = EXCLUDED.status`,
+      [ev.id, finalGuestId, validStatus]
+    );
+    if (isNewMember && memberData) {
+      realtimeBroadcaster.broadcast({
+        type: "group:member_added",
+        groupId,
+        data: { groupId, member: memberData }
+      });
+    }
+    realtimeBroadcaster.broadcast({
+      type: "event:rsvp",
+      groupId,
+      data: { eventId: ev.id, userId: finalGuestId, status: validStatus }
+    });
+    const countsRes = await query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'going')::int as "confirmedCount",
+         COUNT(*) FILTER (WHERE status = 'maybe')::int as "maybeCount"
+       FROM event_rsvps
+       WHERE event_id = $1`,
+      [ev.id]
+    );
+    res.json({
+      success: true,
+      guestId: finalGuestId,
+      guestName: trimmedName,
+      status: validStatus,
+      confirmedCount: countsRes.rows[0]?.confirmedCount || 0,
+      maybeCount: countsRes.rows[0]?.maybeCount || 0
+    });
+  } catch (err) {
+    console.error("Error in POST /public/events/:token/rsvp:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -3302,9 +4026,11 @@ apiRouter.delete("/polls/:id", async (req, res) => {
 });
 apiRouter.get("/gallery", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const groupId = req.query.groupId;
+    const eventId = req.query.eventId;
     let sql = `
-      SELECT g.id, g.group_id as "groupId", g.image_url as "imageUrl",
+      SELECT g.id, g.group_id as "groupId", g.event_id as "eventId", g.image_url as "imageUrl",
              g.uploader_id as "uploaderId",
              COALESCE(u.name, 'Membre') as "uploaderName",
              COALESCE(u.avatar, '') as "uploaderAvatar",
@@ -3313,9 +4039,15 @@ apiRouter.get("/gallery", async (req, res) => {
       LEFT JOIN users u ON g.uploader_id = u.id
     `;
     const params = [];
-    if (groupId) {
+    if (groupId && eventId) {
+      sql += ` WHERE g.group_id = $1 AND g.event_id = $2`;
+      params.push(groupId, eventId);
+    } else if (groupId) {
       sql += ` WHERE g.group_id = $1`;
       params.push(groupId);
+    } else if (eventId) {
+      sql += ` WHERE g.event_id = $1`;
+      params.push(eventId);
     }
     sql += ` ORDER BY g.timestamp DESC`;
     const result = await query(sql, params);
@@ -3327,8 +4059,10 @@ apiRouter.get("/gallery", async (req, res) => {
 });
 apiRouter.post("/gallery", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const {
       groupId,
+      eventId = null,
       imageUrl,
       uploaderId,
       caption = "",
@@ -3339,15 +4073,16 @@ apiRouter.post("/gallery", async (req, res) => {
     }
     const id = `gal-${Date.now()}`;
     await query(
-      `INSERT INTO gallery_items (id, group_id, image_url, uploader_id, caption, timestamp)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, groupId, imageUrl, uploaderId, caption, timestamp]
+      `INSERT INTO gallery_items (id, group_id, event_id, image_url, uploader_id, caption, timestamp)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, groupId, eventId || null, imageUrl, uploaderId, caption, timestamp]
     );
     const userRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [uploaderId]);
     const user = userRes.rows[0];
     const newItem = {
       id,
       groupId,
+      eventId: eventId || null,
       imageUrl,
       uploaderId,
       uploaderName: user?.name || "Membre",
@@ -3435,13 +4170,13 @@ apiRouter.post("/tasks", async (req, res) => {
     let finalEventId = eventId || null;
     if (!finalEventId && groupId) {
       const evRes = await query(
-        `SELECT id FROM events WHERE group_id = $1 AND (end_date_time >= NOW() OR start_date_time >= NOW()) ORDER BY start_date_time ASC LIMIT 1`,
+        `SELECT id FROM events WHERE group_id = $1 AND (end_datetime >= NOW() OR start_datetime >= NOW()) ORDER BY start_datetime ASC LIMIT 1`,
         [groupId]
       );
       if (evRes.rows.length > 0) {
         finalEventId = evRes.rows[0].id;
       } else {
-        const anyEvRes = await query(`SELECT id FROM events WHERE group_id = $1 ORDER BY start_date_time DESC LIMIT 1`, [groupId]);
+        const anyEvRes = await query(`SELECT id FROM events WHERE group_id = $1 ORDER BY start_datetime DESC LIMIT 1`, [groupId]);
         if (anyEvRes.rows.length > 0) {
           finalEventId = anyEvRes.rows[0].id;
         }
@@ -3598,9 +4333,10 @@ apiRouter.delete("/tasks/:id", async (req, res) => {
 });
 apiRouter.get("/expenses", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const groupId = req.query.groupId;
     let sql = `
-      SELECT e.id, e.group_id as "groupId", e.title, e.amount::float as amount,
+      SELECT e.id, e.group_id as "groupId", e.event_id as "eventId", e.title, e.amount::float as amount,
              e.paid_by_id as "paidById",
              COALESCE(u.name, 'Utilisateur supprim\xE9') as "paidByName",
              COALESCE(u.avatar, '') as "paidByAvatar",
@@ -3627,8 +4363,10 @@ apiRouter.get("/expenses", async (req, res) => {
 });
 apiRouter.post("/expenses", async (req, res) => {
   try {
+    await ensureLot70ASchema();
     const {
       groupId,
+      eventId = null,
       title,
       amount,
       paidById,
@@ -3643,11 +4381,12 @@ apiRouter.post("/expenses", async (req, res) => {
     }
     const id = `exp-${Date.now()}`;
     await query(
-      `INSERT INTO expenses (id, group_id, title, amount, paid_by_id, category, date, split_mode, participant_ids, shares_snapshot, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())`,
+      `INSERT INTO expenses (id, group_id, event_id, title, amount, paid_by_id, category, date, split_mode, participant_ids, shares_snapshot, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())`,
       [
         id,
         groupId,
+        eventId || null,
         title,
         amount,
         paidById,
@@ -4719,7 +5458,9 @@ app.use((_req, res, next) => {
   const originalJson = res.json;
   res.json = function(body) {
     const sanitize = (val) => {
-      if (!val || typeof val !== "object") return val;
+      if (val === null || val === void 0 || typeof val !== "object") return val;
+      if (val instanceof Date) return isNaN(val.getTime()) ? null : val.toISOString();
+      if (Buffer.isBuffer(val)) return val.toString("base64");
       if (Array.isArray(val)) return val.map(sanitize);
       const clean = {};
       for (const [k, v] of Object.entries(val)) {

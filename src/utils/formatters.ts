@@ -196,13 +196,6 @@ export function formatEventCardDate(
 }
 
 export function parseIsoToLocalDate(isoString?: any): { date: string; time: string } {
-  if (!isoString) {
-    const now = new Date();
-    return {
-      date: getLocalDateString(now),
-      time: '10:00',
-    };
-  }
   const d = parseToValidDate(isoString);
   if (!d) {
     return { date: '', time: '' };
@@ -211,6 +204,51 @@ export function parseIsoToLocalDate(isoString?: any): { date: string; time: stri
     date: getLocalDateString(d),
     time: getLocalTimeString(d),
   };
+}
+
+export function formatEventCountdown(
+  startIso?: any,
+  endIso?: any,
+  fallbackEvent?: any
+): { label: string; isPast: boolean; isToday: boolean; isLive: boolean; daysUntil: number } {
+  const start = parseToValidDate(startIso) || (fallbackEvent ? parseToValidDate(fallbackEvent) : null);
+  const end =
+    parseToValidDate(endIso) ||
+    (fallbackEvent
+      ? parseToValidDate(
+          fallbackEvent.endDateTime ||
+            fallbackEvent.end_datetime ||
+            fallbackEvent.endDate ||
+            fallbackEvent.end_date
+        )
+      : null);
+
+  if (!start) {
+    return { label: '', isPast: false, isToday: false, isLive: false, daysUntil: 0 };
+  }
+
+  const now = new Date();
+  const effectiveEnd = end && end.getTime() > start.getTime() ? end : new Date(start.getTime() + 3600000);
+
+  if (now.getTime() >= start.getTime() && now.getTime() <= effectiveEnd.getTime()) {
+    return { label: 'En cours', isPast: false, isToday: true, isLive: true, daysUntil: 0 };
+  }
+
+  if (now.getTime() > effectiveEnd.getTime()) {
+    return { label: 'Passé', isPast: true, isToday: false, isLive: false, daysUntil: -1 };
+  }
+
+  const startDay = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffDays = Math.round((startDay.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) {
+    return { label: "Aujourd'hui", isPast: false, isToday: true, isLive: false, daysUntil: 0 };
+  }
+  if (diffDays === 1) {
+    return { label: 'J-1 · Demain', isPast: false, isToday: false, isLive: false, daysUntil: 1 };
+  }
+  return { label: `J-${diffDays}`, isPast: false, isToday: false, isLive: false, daysUntil: diffDays };
 }
 
 export function getLocalDateString(date: Date): string {

@@ -2,21 +2,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   X,
   Calendar,
-  Clock,
   MapPin,
-  Image as ImageIcon,
   Upload,
-  Sparkles,
-  Link2,
   Bell,
   Trash2,
   Check,
-  Crop,
+  Copy,
 } from 'lucide-react';
 import { EventItem, UserProfile } from '../../types';
-import { compressImage } from '../../utils/imageCompressor';
 import {
   parseIsoToLocalDate,
+  parseToValidDate,
   getLocalDateString,
   createIsoFromLocalDateAndTime,
 } from '../../utils/formatters';
@@ -29,6 +25,9 @@ interface CreateEventModalProps {
   groupId: string;
   onCreateEvent: (eventData: Partial<EventItem>) => void;
   initialEvent?: EventItem | null;
+  duplicateFromEvent?: EventItem | null;
+  duplicateTasksCount?: number;
+  duplicatePlaylistsCount?: number;
   initialDate?: string;
   onDeleteEvent?: (eventId: string) => void;
 }
@@ -47,80 +46,157 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   groupId,
   onCreateEvent,
   initialEvent,
+  duplicateFromEvent,
+  duplicateTasksCount = 0,
+  duplicatePlaylistsCount = 0,
   initialDate,
   onDeleteEvent,
 }) => {
   if (!isOpen) return null;
 
   const isEditing = Boolean(initialEvent);
+  const isDuplicating = !isEditing && Boolean(duplicateFromEvent);
+  const sourceEvent = initialEvent || duplicateFromEvent || null;
 
   const getTodayDateStr = () => {
     if (initialDate) return initialDate;
     return getLocalDateString(new Date());
   };
 
-  const initialParsedStart = parseIsoToLocalDate(initialEvent?.startDateTime);
-  const initialParsedEnd = parseIsoToLocalDate(initialEvent?.endDateTime);
+  const getTomorrowDateStr = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return getLocalDateString(d);
+  };
 
-  const [title, setTitle] = useState(initialEvent?.title || '');
-  const [startDate, setStartDate] = useState(
-    initialEvent ? initialParsedStart.date : getTodayDateStr()
-  );
-  const [startTime, setStartTime] = useState(
-    initialEvent ? initialParsedStart.time : '10:00'
-  );
-  const [endDate, setEndDate] = useState(
-    initialEvent?.endDateTime ? initialParsedEnd.date : (initialDate || getTodayDateStr())
-  );
-  const [endTime, setEndTime] = useState(
-    initialEvent?.endDateTime ? initialParsedEnd.time : '18:00'
-  );
-  const [location, setLocation] = useState(initialEvent?.location || '');
-  const [description, setDescription] = useState(initialEvent?.description || '');
-  const [bannerImage, setBannerImage] = useState(initialEvent?.bannerImage || PRESET_EVENT_BANNERS[0]);
-  const [reminder24h, setReminder24h] = useState(initialEvent?.reminder24h ?? true);
-  const [isCompressing, setIsCompressing] = useState(false);
+  const extractStartAndEnd = (ev?: EventItem | null) => {
+    if (!ev) {
+      const fallbackDate = getTodayDateStr();
+      return {
+        startDate: fallbackDate,
+        startTime: '10:00',
+        endDate: fallbackDate,
+        endTime: '18:00',
+      };
+    }
+
+    const rawStart =
+      ev.startDateTime ||
+      (ev as any).start_datetime ||
+      (ev as any).startDate ||
+      (ev as any).start_date ||
+      (ev as any).date;
+    const rawEnd =
+      ev.endDateTime ||
+      (ev as any).end_datetime ||
+      (ev as any).endDate ||
+      (ev as any).end_date;
+
+    const parsedStart = parseIsoToLocalDate(rawStart);
+    const parsedEnd = parseIsoToLocalDate(rawEnd);
+
+    if (isDuplicating) {
+      // Pour la duplication : garder les heures et la durée (en jours) mais proposer une nouvelle date (demain)
+      const baseStartDate = getTomorrowDateStr();
+      const origStart = parseToValidDate(rawStart);
+      const origEnd = parseToValidDate(rawEnd);
+      let spanDays = 0;
+      if (origStart && origEnd && origEnd.getTime() > origStart.getTime()) {
+        const sDay = new Date(origStart.getFullYear(), origStart.getMonth(), origStart.getDate());
+        const eDay = new Date(origEnd.getFullYear(), origEnd.getMonth(), origEnd.getDate());
+        spanDays = Math.max(0, Math.round((eDay.getTime() - sDay.getTime()) / (1000 * 60 * 60 * 24)));
+      }
+      const endObj = new Date();
+      endObj.setDate(endObj.getDate() + 1 + spanDays);
+      return {
+        startDate: baseStartDate,
+        startTime: parsedStart.time || '10:00',
+        endDate: getLocalDateString(endObj),
+        endTime: parsedEnd.time || '18:00',
+      };
+    }
+
+    const finalStartDate = parsedStart.date || getTodayDateStr();
+    const finalStartTime = parsedStart.time || '10:00';
+    const finalEndDate = parsedEnd.date || finalStartDate;
+    const finalEndTime = parsedEnd.time || (parsedEnd.date ? '18:00' : '18:00');
+
+    return {
+      startDate: finalStartDate,
+      startTime: finalStartTime,
+      endDate: finalEndDate < finalStartDate ? finalStartDate : finalEndDate,
+      endTime: finalEndTime,
+    };
+  };
+
+  const initialDates = extractStartAndEnd(sourceEvent);
+
+  const [title, setTitle] = useState(sourceEvent?.title || '');
+  const [startDate, setStartDate] = useState(initialDates.startDate);
+  const [startTime, setStartTime] = useState(initialDates.startTime);
+  const [endDate, setEndDate] = useState(initialDates.endDate);
+  const [endTime, setEndTime] = useState(initialDates.endTime);
+  const [location, setLocation] = useState(sourceEvent?.location || '');
+  const [description, setDescription] = useState(sourceEvent?.description || '');
+  const [bannerImage, setBannerImage] = useState(sourceEvent?.bannerImage || PRESET_EVENT_BANNERS[0]);
+  const [reminder24h, setReminder24h] = useState(sourceEvent?.reminder24h ?? true);
+  const [isCompressing] = useState(false);
 
   // Interactive Image Cropping State for Events
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const [imageToCrop, setImageToCrop] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Validation chronologique stricte : date_fin >= date_debut et synchronisation automatique pour les événements sur une journée
+  const [isEndDateManuallyModified, setIsEndDateManuallyModified] = useState(
+    Boolean(initialDates.endDate && initialDates.startDate && initialDates.endDate !== initialDates.startDate)
+  );
+
   useEffect(() => {
-    if (initialEvent) {
-      const parsedStart = parseIsoToLocalDate(initialEvent.startDateTime);
-      const parsedEnd = parseIsoToLocalDate(initialEvent.endDateTime);
-      setTitle(initialEvent.title);
-      setStartDate(parsedStart.date);
-      setStartTime(parsedStart.time);
-      if (initialEvent.endDateTime) {
-        setEndDate(parsedEnd.date);
-        setEndTime(parsedEnd.time);
-      } else {
-        setEndDate(parsedStart.date);
-        setEndTime('18:00');
-      }
-      setLocation(initialEvent.location || '');
-      setDescription(initialEvent.description || '');
-      setBannerImage(initialEvent.bannerImage || PRESET_EVENT_BANNERS[0]);
-      setReminder24h(initialEvent.reminder24h ?? true);
+    if (initialEvent || duplicateFromEvent) {
+      const target = initialEvent || duplicateFromEvent!;
+      const dates = extractStartAndEnd(target);
+      setTitle(target.title || '');
+      setStartDate(dates.startDate);
+      setStartTime(dates.startTime);
+      setEndDate(dates.endDate);
+      setEndTime(dates.endTime);
+      setIsEndDateManuallyModified(dates.endDate !== dates.startDate);
+      setLocation(target.location || '');
+      setDescription(target.description || '');
+      setBannerImage(target.bannerImage || PRESET_EVENT_BANNERS[0]);
+      setReminder24h(target.reminder24h ?? true);
       setIsCropperOpen(false);
       setImageToCrop(null);
     } else if (initialDate) {
+      setTitle('');
       setStartDate(initialDate);
+      setStartTime('10:00');
       setEndDate(initialDate);
+      setEndTime('18:00');
+      setIsEndDateManuallyModified(false);
       setLocation('');
+      setDescription('');
+      setBannerImage(PRESET_EVENT_BANNERS[0]);
+      setReminder24h(true);
       setIsCropperOpen(false);
       setImageToCrop(null);
     } else {
+      const today = getLocalDateString(new Date());
+      setTitle('');
+      setStartDate(today);
+      setStartTime('10:00');
+      setEndDate(today);
+      setEndTime('18:00');
+      setIsEndDateManuallyModified(false);
       setLocation('');
+      setDescription('');
+      setBannerImage(PRESET_EVENT_BANNERS[0]);
+      setReminder24h(true);
       setIsCropperOpen(false);
       setImageToCrop(null);
     }
-  }, [initialEvent, initialDate]);
-
-  // Validation chronologique stricte : date_fin >= date_debut et synchronisation automatique pour les événements sur une journée
-  const [isEndDateManuallyModified, setIsEndDateManuallyModified] = useState(false);
+  }, [initialEvent, duplicateFromEvent, initialDate]);
 
   const handleStartDateChange = (newStart: string) => {
     const previousStart = startDate;
@@ -180,7 +256,8 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
 
     onCreateEvent({
       ...(initialEvent ? { id: initialEvent.id } : {}),
-      groupId: initialEvent?.groupId || groupId,
+      ...(isDuplicating && duplicateFromEvent ? { duplicateFromEventId: duplicateFromEvent.id } : {}),
+      groupId: initialEvent?.groupId || duplicateFromEvent?.groupId || groupId,
       title: title.trim(),
       startDateTime,
       endDateTime,
@@ -226,9 +303,17 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
           {/* Header */}
           <div className="flex items-center justify-between pb-3 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
             <div className="flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-[#6D2932] dark:text-[#FFF9EB]" />
+              {isDuplicating ? (
+                <Copy className="w-5 h-5 text-[#6D2932] dark:text-[#FFF9EB]" />
+              ) : (
+                <Calendar className="w-5 h-5 text-[#6D2932] dark:text-[#FFF9EB]" />
+              )}
               <h3 className="text-lg font-bold text-[#6D2932] dark:text-[#FFF9EB] font-serif">
-                {isEditing ? 'Modifier l\'événement' : 'Nouvel événement'}
+                {isEditing
+                  ? "Modifier l'événement"
+                  : isDuplicating
+                  ? "Dupliquer l'événement"
+                  : 'Nouvel événement'}
               </h3>
             </div>
             <button
@@ -239,6 +324,22 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
               <X className="w-5 h-5" />
             </button>
           </div>
+
+          {isDuplicating && (
+            <div className="p-3 rounded-2xl bg-[#E8D8C4]/70 dark:bg-zinc-800/80 border border-[#C7B7A3] dark:border-zinc-700 text-xs text-[#27272A] dark:text-zinc-200 flex items-start gap-2.5">
+              <Copy className="w-4 h-4 text-[#6D2932] dark:text-amber-300 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-[#6D2932] dark:text-[#FFF9EB]">
+                  Choisissez simplement la nouvelle date
+                </p>
+                <p className="text-[11px] opacity-80 mt-0.5">
+                  Titre, lieu, description, image
+                  {duplicateTasksCount > 0 ? `, ${duplicateTasksCount} élément${duplicateTasksCount > 1 ? 's' : ''} de matériel` : ''}
+                  {duplicatePlaylistsCount > 0 ? ` et ${duplicatePlaylistsCount} playlist${duplicatePlaylistsCount > 1 ? 's' : ''}` : ''} seront automatiquement copiés.
+                </p>
+              </div>
+            </div>
+          )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Title */}
@@ -360,7 +461,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                     Rappel automatique 24 h avant
                   </span>
                   <span className="text-[11px] text-[#27272A]/70 dark:text-zinc-400">
-                    Envoie un e-mail Resend et une notification aux participants
+                    Envoie un e-mail et une notification aux participants
                   </span>
                 </div>
               </div>
@@ -455,7 +556,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   id="create-event-submit-btn"
                   className="px-6 py-2.5 rounded-xl bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all shadow-md active:scale-95 cursor-pointer"
                 >
-                  {isEditing ? 'Enregistrer' : 'Créer l\'événement'}
+                  {isEditing ? 'Enregistrer' : isDuplicating ? 'Créer la copie' : "Créer l'événement"}
                 </button>
               </div>
             </div>

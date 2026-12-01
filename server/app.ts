@@ -24,7 +24,9 @@ app.use((_req, res, next) => {
   const originalJson = res.json;
   res.json = function (body: any) {
     const sanitize = (val: any): any => {
-      if (!val || typeof val !== 'object') return val;
+      if (val === null || val === undefined || typeof val !== 'object') return val;
+      if (val instanceof Date) return isNaN(val.getTime()) ? null : val.toISOString();
+      if (Buffer.isBuffer(val)) return val.toString('base64');
       if (Array.isArray(val)) return val.map(sanitize);
       const clean: Record<string, any> = {};
       for (const [k, v] of Object.entries(val)) {

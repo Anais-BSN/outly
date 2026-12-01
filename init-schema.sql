@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS events (
     banner_image TEXT,
     organizer_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
     reminder_24h BOOLEAN DEFAULT TRUE,
+    public_rsvp_token VARCHAR(100) UNIQUE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -141,6 +142,44 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_group_id ON events(group_id);
 CREATE INDEX IF NOT EXISTS idx_events_start_datetime ON events(start_datetime ASC);
 CREATE INDEX IF NOT EXISTS idx_events_organizer_id ON events(organizer_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_events_public_rsvp_token ON events(public_rsvp_token) WHERE public_rsvp_token IS NOT NULL;
+
+-- ====================================================================
+-- 8b. Table: event_carpools (Covoiturage / Transport par événement)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS event_carpools (
+    id VARCHAR(100) PRIMARY KEY,
+    event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    driver_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+    driver_name VARCHAR(255) NOT NULL,
+    driver_avatar TEXT DEFAULT '',
+    car_label VARCHAR(255) DEFAULT '',
+    departure_location VARCHAR(255) DEFAULT '',
+    seats_total INTEGER NOT NULL DEFAULT 3,
+    passengers JSONB DEFAULT '[]'::jsonb,
+    notes TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_carpools_event_id ON event_carpools(event_id);
+
+-- ====================================================================
+-- 8c. Table: event_playlists (Playlists musicales liées aux événements)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS event_playlists (
+    id VARCHAR(100) PRIMARY KEY,
+    event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    url TEXT NOT NULL,
+    platform VARCHAR(50) DEFAULT 'other',
+    added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+    added_by_name VARCHAR(255) DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_playlists_event_id ON event_playlists(event_id);
 
 -- ====================================================================
 -- 9. Table: event_rsvps (Réponses de présence aux événements)
@@ -215,6 +254,7 @@ CREATE INDEX IF NOT EXISTS idx_poll_options_poll_id ON poll_options(poll_id);
 CREATE TABLE IF NOT EXISTS gallery_items (
     id VARCHAR(100) PRIMARY KEY,
     group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    event_id VARCHAR(100) REFERENCES events(id) ON DELETE SET NULL,
     image_url TEXT NOT NULL,
     uploader_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
     caption TEXT DEFAULT '',
@@ -252,6 +292,7 @@ CREATE INDEX IF NOT EXISTS idx_logistics_tasks_assigned_to ON logistics_tasks(as
 CREATE TABLE IF NOT EXISTS expenses (
     id VARCHAR(100) PRIMARY KEY,
     group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    event_id VARCHAR(100) REFERENCES events(id) ON DELETE SET NULL,
     title VARCHAR(255) NOT NULL,
     amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
     paid_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,

@@ -49,7 +49,58 @@ export interface Group {
   createdAt: string;
 }
 
-export type RSVPStatus = 'going' | 'maybe' | 'cant_go';
+export type RSVPStatus = 'going' | 'maybe' | 'declined' | 'cant_go';
+
+export interface EventCarpoolPassenger {
+  userId: string;
+  userName: string;
+  userAvatar?: string;
+}
+
+export interface EventCarpool {
+  id: string;
+  eventId: string;
+  groupId?: string;
+  driverId: string;
+  driverName: string;
+  driverAvatar?: string;
+  carLabel?: string;
+  departureLocation?: string;
+  seatsTotal: number;
+  passengers: EventCarpoolPassenger[];
+  notes?: string;
+  createdAt?: string;
+}
+
+export type PlaylistPlatform = 'spotify' | 'deezer' | 'apple_music' | 'youtube_music' | 'other';
+
+export interface EventPlaylist {
+  id: string;
+  eventId: string;
+  groupId?: string;
+  title: string;
+  url: string;
+  platform: PlaylistPlatform;
+  addedById?: string;
+  addedByName?: string;
+  createdAt?: string;
+}
+
+export interface PublicEventSummary {
+  id: string;
+  title: string;
+  startDateTime: string;
+  endDateTime?: string;
+  location: string;
+  gpsUrl?: string;
+  description: string;
+  bannerImage?: string;
+  groupName: string;
+  organizerName: string;
+  confirmedCount: number;
+  maybeCount: number;
+  token: string;
+}
 
 export interface EventItem {
   id: string;
@@ -66,6 +117,11 @@ export interface EventItem {
   organizerAvatar: string;
   rsvp: Record<string, RSVPStatus>; // userId -> status
   reminder24h: boolean;
+  publicRsvpToken?: string;
+  carpools?: EventCarpool[];
+  playlists?: EventPlaylist[];
+  duplicateFromEventId?: string;
+  copiedTasks?: LogisticsTask[];
 }
 
 export interface EmojiReaction {
@@ -126,6 +182,7 @@ export interface Poll {
 export interface GalleryItem {
   id: string;
   groupId: string;
+  eventId?: string | null;
   imageUrl: string;
   uploaderId: string;
   uploaderName: string;
@@ -156,6 +213,7 @@ export type ExpenseCategory = 'Restaurant' | 'Courses' | 'Transport' | 'Logement
 export interface Expense {
   id: string;
   groupId: string;
+  eventId?: string | null;
   title: string;
   amount: number;
   paidById: string;

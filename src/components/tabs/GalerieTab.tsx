@@ -14,7 +14,7 @@ import {
   Square,
   Loader2
 } from 'lucide-react';
-import { GalleryItem, UserProfile, GroupMember } from '../../types';
+import { GalleryItem, UserProfile, GroupMember, EventItem } from '../../types';
 import { compressImage } from '../../utils/imageCompressor';
 import { realtimeService } from '../../services/realtime';
 
@@ -23,7 +23,10 @@ interface GalerieTabProps {
   currentUser: UserProfile;
   members?: GroupMember[];
   groupId?: string;
-  onUploadImage: (imageUrl: string, caption?: string) => Promise<void> | void;
+  events?: EventItem[];
+  activeEventFilterId?: string | null;
+  onSelectEventFilter?: (eventId: string | null) => void;
+  onUploadImage: (imageUrl: string, caption?: string, eventId?: string | null) => Promise<void> | void;
   onViewImage: (item: GalleryItem) => void;
 }
 
@@ -136,6 +139,9 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
   currentUser,
   members = [],
   groupId,
+  events = [],
+  activeEventFilterId = null,
+  onSelectEventFilter,
   onUploadImage,
   onViewImage,
 }) => {
@@ -143,6 +149,14 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
     Array.isArray(galleryItems) ? galleryItems.filter(Boolean) : []
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const activeFilterEvent = activeEventFilterId
+    ? (Array.isArray(events) ? events : []).find((ev) => ev && ev.id === activeEventFilterId) || null
+    : null;
+
+  const displayedPhotos = activeEventFilterId
+    ? photos.filter((p) => p && p.eventId === activeEventFilterId)
+    : photos;
 
   // Synchronisation des photos avec les props
   useEffect(() => {
@@ -157,6 +171,7 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
         const newItem: GalleryItem = {
           id: raw.id || `gal-${Date.now()}`,
           groupId: raw.groupId || raw.group_id || groupId || '',
+          eventId: raw.eventId || raw.event_id || null,
           imageUrl: raw.imageUrl || raw.image_url,
           uploaderId: raw.uploaderId || raw.uploader_id,
           uploaderName: raw.uploaderName || raw.uploader_name || 'Membre',
@@ -230,7 +245,7 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
     try {
       for (let i = 0; i < pendingImages.length; i++) {
         setUploadProgress({ current: i + 1, total: pendingImages.length });
-        await onUploadImage(pendingImages[i]);
+        await onUploadImage(pendingImages[i], activeFilterEvent?.title, activeEventFilterId || null);
       }
       setPendingImages([]);
     } finally {
@@ -459,15 +474,39 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
         </div>
       )}
 
+      {/* Filtre actif par événement si sélectionné */}
+      {activeEventFilterId && (
+        <div className="flex items-center justify-between gap-2 px-4 py-2.5 rounded-2xl bg-[#E8D8C4] dark:bg-zinc-800 border border-[#C7B7A3] dark:border-zinc-700 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Calendar className="w-4 h-4 text-[#6D2932] dark:text-amber-300 shrink-0" />
+            <span className="font-bold text-[#6D2932] dark:text-[#FFF9EB] truncate">
+              Album de la sortie : {activeFilterEvent?.title || 'Événement sélectionné'} ({displayedPhotos.length})
+            </span>
+          </div>
+          {onSelectEventFilter && (
+            <button
+              type="button"
+              onClick={() => onSelectEventFilter(null)}
+              className="px-2.5 py-1 rounded-full bg-[#FFF9EB] dark:bg-zinc-900 text-[#6D2932] dark:text-amber-200 font-bold text-[11px] hover:bg-white transition-colors cursor-pointer shrink-0 flex items-center gap-1"
+            >
+              <X className="w-3 h-3" />
+              <span>Toutes les photos</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Grid of photos */}
-      {photos.length === 0 ? (
+      {displayedPhotos.length === 0 ? (
         <div className="p-8 text-center bg-[#E8D8C4]/40 dark:bg-zinc-800/40 rounded-2xl border border-dashed border-[#C7B7A3] dark:border-zinc-700">
           <ImageIcon className="w-10 h-10 text-[#6D2932]/50 dark:text-zinc-500 mx-auto mb-2" />
           <p className="text-sm font-bold text-[#6D2932] dark:text-[#FFF9EB] font-serif">
-            Aucun média pour le moment
+            {activeEventFilterId ? 'Aucune photo dans cet album pour le moment' : 'Aucun média pour le moment'}
           </p>
           <p className="text-xs text-[#27272A]/70 dark:text-zinc-400 mt-1">
-            Partagez vos photos dans le chat ou importez-les directement ici !
+            {activeEventFilterId
+              ? 'Importez les souvenirs de cette sortie ou affichez toutes les photos du groupe.'
+              : 'Partagez vos photos dans le chat ou importez-les directement ici !'}
           </p>
           <button
             onClick={() => fileInputRef.current?.click()}
@@ -478,7 +517,7 @@ export const GalerieTab: React.FC<GalerieTabProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-2.5">
-          {photos.map((item) => (
+          {displayedPhotos.map((item) => (
             <PhotoCard
               key={item.id}
               item={item}

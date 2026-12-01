@@ -23,6 +23,7 @@ interface EventHistoryModalProps {
   currentUser: UserProfile;
   onRsvp?: (eventId: string, status: 'going' | 'maybe' | 'declined') => void;
   onViewAttendees?: (event: EventItem) => void;
+  onSelectEvent?: (event: EventItem) => void;
 }
 
 export const EventHistoryModal: React.FC<EventHistoryModalProps> = ({
@@ -33,6 +34,7 @@ export const EventHistoryModal: React.FC<EventHistoryModalProps> = ({
   currentUser,
   onRsvp,
   onViewAttendees,
+  onSelectEvent,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -125,7 +127,15 @@ export const EventHistoryModal: React.FC<EventHistoryModalProps> = ({
               return (
                 <div
                   key={event.id}
-                  className="p-4 rounded-2xl bg-[#E8D8C4]/80 dark:bg-[#27272A] border border-[#C7B7A3] dark:border-zinc-700 shadow-xs flex flex-col space-y-2.5 transition-all"
+                  onClick={() => {
+                    if (onSelectEvent) {
+                      onSelectEvent(event);
+                      onClose();
+                    }
+                  }}
+                  className={`p-4 rounded-2xl bg-[#E8D8C4]/80 dark:bg-[#27272A] border border-[#C7B7A3] dark:border-zinc-700 shadow-xs flex flex-col space-y-2.5 transition-all ${
+                    onSelectEvent ? 'cursor-pointer hover:border-[#6D2932] hover:shadow-md' : ''
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
@@ -182,7 +192,10 @@ export const EventHistoryModal: React.FC<EventHistoryModalProps> = ({
                   <div className="pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-700 flex items-center justify-between text-xs">
                     <button
                       type="button"
-                      onClick={() => onViewAttendees && onViewAttendees(event)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onViewAttendees && onViewAttendees(event);
+                      }}
                       className="flex items-center gap-1.5 font-bold text-[#6D2932] dark:text-amber-200 hover:underline cursor-pointer"
                       title="Voir la liste détaillée des participants"
                     >

@@ -42,6 +42,7 @@ import { LegalDocType } from './components/modals/LegalModal';
 import { AdminSite } from './components/AdminSite';
 import { isUserAdmin } from './utils/admin';
 import { NotFoundPage } from './components/NotFoundPage';
+import { PublicEventRsvpPage } from './components/PublicEventRsvpPage';
 import { formatDateOnly } from './utils/formatters';
 
 // API Client & Types
@@ -190,6 +191,16 @@ export default function App() {
   const [isAddGroupMemberOpen, setIsAddGroupMemberOpen] = useState(false);
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  const [duplicatingEvent, setDuplicatingEvent] = useState<EventItem | null>(null);
+  const [galleryEventFilterId, setGalleryEventFilterId] = useState<string | null>(null);
+  const [publicRsvpToken, setPublicRsvpToken] = useState<string | null>(() => {
+    const p = window.location.pathname;
+    if (p.startsWith('/rsvp/')) {
+      const tok = p.replace('/rsvp/', '').split('/')[0]?.trim();
+      return tok || null;
+    }
+    return null;
+  });
   const [isCreatePollOpen, setIsCreatePollOpen] = useState(false);
   const [editingPoll, setEditingPoll] = useState<Poll | null>(null);
   const [tieBreakPoll, setTieBreakPoll] = useState<Poll | null>(null);
@@ -217,7 +228,7 @@ export default function App() {
     if (p.startsWith('/reset-password')) return false;
     if (p.startsWith('/admin')) return false;
     if (p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique')) return false;
-    if (p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group')) return false;
+    if (p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group') || p.startsWith('/rsvp/')) return false;
     return true;
   });
   const [isAddTaskOpen, setIsAddTaskOpen] = useState(false);
@@ -289,7 +300,8 @@ export default function App() {
         const isDownloadRoute = window.location.pathname.startsWith('/telecharger') || window.location.pathname.startsWith('/download');
         const isLegalRoute = window.location.pathname.startsWith('/mentions') || window.location.pathname.startsWith('/cgu') || window.location.pathname.startsWith('/confidentialite') || window.location.pathname.startsWith('/politique') || window.location.pathname.startsWith('/rgpd');
         const isAdminRoute = window.location.pathname.startsWith('/admin');
-        if (!isResetRoute && !isDownloadRoute && !isLegalRoute && !isAdminRoute && !isNotFoundPage) {
+        const isPublicRsvpRoute = window.location.pathname.startsWith('/rsvp/');
+        if (!isResetRoute && !isDownloadRoute && !isLegalRoute && !isAdminRoute && !isPublicRsvpRoute && !isNotFoundPage) {
           setIsAuthOpen(true);
         }
         setIsLoading(false);
@@ -650,6 +662,7 @@ export default function App() {
               const newItem: GalleryItem = {
                 id: raw.id || `gal-${Date.now()}`,
                 groupId: raw.groupId || raw.group_id || '',
+                eventId: raw.eventId || raw.event_id || null,
                 imageUrl: raw.imageUrl || raw.image_url,
                 uploaderId: raw.uploaderId || raw.uploader_id,
                 uploaderName: raw.uploaderName || raw.uploader_name || 'Membre',
@@ -725,6 +738,24 @@ export default function App() {
               return e;
             })
           );
+          break;
+        case 'event:carpools_updated':
+          if (event.data?.eventId && Array.isArray(event.data?.carpools)) {
+            setEvents((prev) =>
+              prev.map((e) =>
+                e.id === event.data.eventId ? { ...e, carpools: event.data.carpools } : e
+              )
+            );
+          }
+          break;
+        case 'event:playlists_updated':
+          if (event.data?.eventId && Array.isArray(event.data?.playlists)) {
+            setEvents((prev) =>
+              prev.map((e) =>
+                e.id === event.data.eventId ? { ...e, playlists: event.data.playlists } : e
+              )
+            );
+          }
           break;
         case 'task:created':
           setTasks((prev) => {
@@ -1004,7 +1035,18 @@ export default function App() {
         const pathname = url.pathname;
         const tokenParam = url.searchParams.get('token');
 
-        // 0. Download page route (/telecharger, /download)
+        // 0. Public Event RSVP route (/rsvp/:token)
+        if (pathname.startsWith('/rsvp/')) {
+          const rsvpTok = pathname.replace('/rsvp/', '').split('/')[0]?.trim();
+          if (rsvpTok) {
+            setPublicRsvpToken(rsvpTok);
+            setIsAuthOpen(false);
+            setIsNotFoundPage(false);
+            return;
+          }
+        }
+
+        // 0b. Download page route (/telecharger, /download)
         if (pathname === '/telecharger' || pathname.startsWith('/telecharger/') || pathname === '/download' || pathname.startsWith('/download/')) {
           setIsDownloadPage(true);
           setIsAuthOpen(false);
@@ -1050,6 +1092,12 @@ export default function App() {
 
     const handlePopState = () => {
       const p = window.location.pathname.toLowerCase();
+      if (p.startsWith('/rsvp/')) {
+        const tok = window.location.pathname.replace('/rsvp/', '').split('/')[0]?.trim();
+        setPublicRsvpToken(tok || null);
+      } else {
+        setPublicRsvpToken(null);
+      }
       setIsDownloadPage(p.startsWith('/telecharger') || p.startsWith('/download'));
       setIsAdminPage(p.startsWith('/admin'));
       if (p.startsWith('/mentions-legales') || p.startsWith('/mentions')) setLegalDocRoute('mentions');
@@ -1061,7 +1109,7 @@ export default function App() {
         p.startsWith('/telecharger') || p.startsWith('/download') ||
         p.startsWith('/reset-password') || p.startsWith('/admin') ||
         p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique') ||
-        p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group');
+        p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group') || p.startsWith('/rsvp/');
       setIsNotFoundPage(!isValid);
     };
     window.addEventListener('popstate', handlePopState);
@@ -1204,6 +1252,7 @@ export default function App() {
 
   // Synchronisation du canal de groupe temps réel & appel actif lors du changement de groupe
   useEffect(() => {
+    setGalleryEventFilterId(null);
     if (activeGroupId) {
       realtimeService.setActiveGroup(activeGroupId);
       api.getActiveCall(activeGroupId)
@@ -1333,6 +1382,121 @@ export default function App() {
     } catch (err) {
       console.error('Error updating RSVP in PostgreSQL:', err);
     }
+  };
+
+  const handleUpdateMemberRsvp = async (
+    eventId: string,
+    targetUserId: string,
+    status: 'going' | 'maybe' | 'declined'
+  ) => {
+    setEvents((prev) =>
+      prev.map((e) =>
+        e.id === eventId ? { ...e, rsvp: { ...e.rsvp, [targetUserId]: status } } : e
+      )
+    );
+    try {
+      await api.updateRsvp(eventId, status, targetUserId);
+    } catch (err) {
+      console.error('Error updating member RSVP in PostgreSQL:', err);
+    }
+  };
+
+  const handleAddCarpool = async (
+    eventId: string,
+    data: { carLabel: string; departureLocation: string; seatsTotal: number; notes?: string }
+  ) => {
+    if (!currentUser) return;
+    const res = await api.addEventCarpool(eventId, {
+      driverId: currentUser.id,
+      driverName: currentUser.name || currentUser.firstName || 'Conducteur',
+      driverAvatar: currentUser.avatar,
+      ...data,
+    });
+    if (Array.isArray(res.carpools)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, carpools: res.carpools } : e))
+      );
+    }
+  };
+
+  const handleToggleCarpoolSeat = async (eventId: string, carpoolId: string) => {
+    if (!currentUser) return;
+    const res = await api.toggleCarpoolSeat(eventId, carpoolId, {
+      userId: currentUser.id,
+      userName: currentUser.name || currentUser.firstName || 'Passager',
+      userAvatar: currentUser.avatar,
+    });
+    if (Array.isArray(res.carpools)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, carpools: res.carpools } : e))
+      );
+    }
+  };
+
+  const handleDeleteCarpool = async (eventId: string, carpoolId: string) => {
+    const res = await api.deleteEventCarpool(eventId, carpoolId);
+    if (Array.isArray(res.carpools)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, carpools: res.carpools } : e))
+      );
+    }
+  };
+
+  const handleAddPlaylist = async (eventId: string, data: { title: string; url: string }) => {
+    if (!currentUser) return;
+    const res = await api.addEventPlaylist(eventId, {
+      ...data,
+      addedById: currentUser.id,
+      addedByName: currentUser.name || currentUser.firstName || 'Membre',
+    });
+    if (Array.isArray(res.playlists)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, playlists: res.playlists } : e))
+      );
+    }
+  };
+
+  const handleDeletePlaylist = async (eventId: string, playlistId: string) => {
+    const res = await api.deleteEventPlaylist(eventId, playlistId);
+    if (Array.isArray(res.playlists)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, playlists: res.playlists } : e))
+      );
+    }
+  };
+
+  const handleAddEventGuest = async (
+    eventId: string,
+    name: string,
+    status: 'going' | 'maybe'
+  ) => {
+    const res = await api.addEventGuest(eventId, { name, status });
+    if (res.member) {
+      const targetGroupId = res.groupId || activeGroupId;
+      setGroups((prev) =>
+        prev.map((g) => {
+          if (g.id !== targetGroupId) return g;
+          const existingMembers = g.members || [];
+          const uid = res.member.userId || res.member.id;
+          if (existingMembers.some((m) => (m.userId || m.id) === uid)) return g;
+          return { ...g, members: [...existingMembers, res.member] };
+        })
+      );
+      const guestUid = res.member.userId || res.member.id;
+      setEvents((prev) =>
+        prev.map((e) =>
+          e.id === eventId
+            ? { ...e, rsvp: { ...e.rsvp, [guestUid]: status } }
+            : e
+        )
+      );
+    }
+  };
+
+  const handleEventTokenGenerated = (eventId: string, token: string) => {
+    setEvents((prev) =>
+      prev.map((e) => (e.id === eventId ? { ...e, publicRsvpToken: token } : e))
+    );
   };
 
   // Handlers: Chat Message & Emoji Reactions
@@ -1654,12 +1818,13 @@ export default function App() {
   };
 
   // Handlers: Gallery Upload & Delete
-  const handleUploadGalleryImage = async (imageUrl: string, caption?: string) => {
+  const handleUploadGalleryImage = async (imageUrl: string, caption?: string, eventId?: string | null) => {
     if (!currentUser || !activeGroupId) return;
     const tempId = `gal-${Date.now()}`;
     const optimisticItem: GalleryItem = {
       id: tempId,
       groupId: activeGroupId,
+      eventId: eventId || null,
       imageUrl,
       uploaderId: currentUser.id,
       uploaderName: currentUser.name || `${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() || 'Utilisateur',
@@ -1674,6 +1839,7 @@ export default function App() {
     try {
       const newItem = await api.uploadGalleryItem({
         groupId: activeGroupId,
+        eventId: eventId || null,
         imageUrl,
         uploaderId: currentUser.id,
         caption,
@@ -2276,7 +2442,7 @@ export default function App() {
         setEvents((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
         handleSendMessage(`L'événement "${updated.title}" a été modifié.`);
       } else {
-        // Create new event
+        // Create new event (ou duplication d'un événement existant)
         const newEvent = await api.createEvent({
           ...eventData,
           groupId: activeGroupId,
@@ -2286,11 +2452,19 @@ export default function App() {
           if (prev.some((e) => e.id === newEvent.id)) return prev;
           return [newEvent, ...prev];
         });
+        if (Array.isArray(newEvent.copiedTasks) && newEvent.copiedTasks.length > 0) {
+          setTasks((prev) => {
+            const existingIds = new Set(prev.map((t) => t.id));
+            const uniqueNew = newEvent.copiedTasks!.filter((t) => !existingIds.has(t.id));
+            return [...prev, ...uniqueNew];
+          });
+        }
         handleSendMessage(
           `Nouvel événement programmé : "${newEvent.title}" pour le ${new Date(newEvent.startDateTime).toLocaleDateString('fr-FR')}.`
         );
       }
       setEditingEvent(null);
+      setDuplicatingEvent(null);
     } catch (err) {
       console.error('Error saving event in PostgreSQL:', err);
     }
@@ -2555,6 +2729,22 @@ export default function App() {
     logistique: groupTasks.filter((t) => !t.completed).length,
     partage_frais: 0,
   };
+
+  // Page publique RSVP sans compte (/rsvp/:token) — accessible directement sans connexion
+  if (publicRsvpToken) {
+    return (
+      <PublicEventRsvpPage
+        token={publicRsvpToken}
+        onJoinOutlys={() => {
+          setPublicRsvpToken(null);
+          window.history.pushState({}, '', '/');
+          if (!currentUser) {
+            setIsAuthOpen(true);
+          }
+        }}
+      />
+    );
+  }
 
   if (isLoading) {
     return (
@@ -2873,15 +3063,26 @@ export default function App() {
                   members={activeGroup.members}
                   groupId={activeGroupId}
                   tasks={groupTasks}
+                  galleryItems={groupGallery}
+                  expenses={groupExpenses}
                   onOpenCreateEvent={(date?: string) => {
                     setEditingEvent(null);
+                    setDuplicatingEvent(null);
                     setInitialEventDate(date);
                     setIsCreateEventOpen(true);
                   }}
                   onOpenCalendarView={() => setIsCalendarOpen(true)}
                   onRsvp={handleRsvpChange}
+                  onUpdateMemberRsvp={handleUpdateMemberRsvp}
                   onEditEvent={(event) => {
+                    setDuplicatingEvent(null);
                     setEditingEvent(event);
+                    setInitialEventDate(undefined);
+                    setIsCreateEventOpen(true);
+                  }}
+                  onDuplicateEvent={(event) => {
+                    setEditingEvent(null);
+                    setDuplicatingEvent(event);
                     setInitialEventDate(undefined);
                     setIsCreateEventOpen(true);
                   }}
@@ -2894,6 +3095,22 @@ export default function App() {
                   onClaimTask={handleClaimTask}
                   onUnclaimTask={handleUnclaimTask}
                   onDeleteTask={handleDeleteTask}
+                  onAddCarpool={handleAddCarpool}
+                  onToggleCarpoolSeat={handleToggleCarpoolSeat}
+                  onDeleteCarpool={handleDeleteCarpool}
+                  onAddPlaylist={handleAddPlaylist}
+                  onDeletePlaylist={handleDeletePlaylist}
+                  onAddEventGuest={handleAddEventGuest}
+                  onEventTokenGenerated={handleEventTokenGenerated}
+                  onUploadEventPhoto={(imageUrl, eventId, caption) =>
+                    handleUploadGalleryImage(imageUrl, caption, eventId)
+                  }
+                  onOpenGalleryFiltered={(eventId) => {
+                    setGalleryEventFilterId(eventId);
+                    setActiveTab('galerie');
+                  }}
+                  onOpenExpensesTab={() => setActiveTab('partage_frais')}
+                  onViewImage={(item) => setViewingImage(item)}
                   onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
                 />
               </div>
@@ -2943,6 +3160,9 @@ export default function App() {
                   currentUser={currentUser}
                   members={activeGroup.members}
                   groupId={activeGroupId || activeGroup?.id}
+                  events={groupEvents}
+                  activeEventFilterId={galleryEventFilterId}
+                  onSelectEventFilter={setGalleryEventFilterId}
                   onUploadImage={handleUploadGalleryImage}
                   onViewImage={(item) => setViewingImage(item)}
                 />
@@ -3112,18 +3332,30 @@ export default function App() {
         />
       )}
 
-      {/* Create / Edit Event Modal */}
+      {/* Create / Edit / Duplicate Event Modal */}
       {currentUser && (
         <CreateEventModal
           isOpen={isCreateEventOpen}
           onClose={() => {
             setIsCreateEventOpen(false);
             setEditingEvent(null);
+            setDuplicatingEvent(null);
             setInitialEventDate(undefined);
           }}
           currentUser={currentUser}
           groupId={activeGroupId}
           initialEvent={editingEvent}
+          duplicateFromEvent={duplicatingEvent}
+          duplicateTasksCount={
+            duplicatingEvent
+              ? groupTasks.filter((t) => t && t.eventId === duplicatingEvent.id).length
+              : 0
+          }
+          duplicatePlaylistsCount={
+            duplicatingEvent && Array.isArray(duplicatingEvent.playlists)
+              ? duplicatingEvent.playlists.length
+              : 0
+          }
           initialDate={initialEventDate}
           onCreateEvent={handleSaveEvent}
           onDeleteEvent={handleDeleteEvent}
