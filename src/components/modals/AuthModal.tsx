@@ -11,7 +11,9 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
-  Calendar
+  Calendar,
+  RefreshCw,
+  MailCheck
 } from 'lucide-react';
 import { UserProfile } from '../../types';
 import { api } from '../../services/api';
@@ -34,10 +36,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot-password'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot-password' | 'verify-pending'>('login');
   const [emailOrHandle, setEmailOrHandle] = useState('');
   const [password, setPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+
+  // Email verification pending screen state
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendLoading, setResendLoading] = useState(false);
+  const [resendInfo, setResendInfo] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   // Forgot password fields
   const [forgotEmail, setForgotEmail] = useState('');
@@ -189,10 +205,42 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onAuthSuccess(user);
       onClose();
     } catch (err: any) {
+      if (err?.data?.requiresEmailVerification) {
+        setPendingVerifyEmail(err.data.email || (emailOrHandle.includes('@') ? emailOrHandle.trim() : ''));
+        setResendCooldown(0);
+        setResendInfo(null);
+        setErrorMsg(null);
+        setAuthMode('verify-pending');
+        return;
+      }
       const safeErr = typeof err?.message === 'string' ? err.message : (typeof err?.error === 'string' ? err.error : 'Identifiants invalides ou mot de passe incorrect');
       setErrorMsg(safeErr);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!pendingVerifyEmail.trim() || resendCooldown > 0 || resendLoading) return;
+    setResendLoading(true);
+    setErrorMsg(null);
+    setResendInfo(null);
+    try {
+      const res = await api.resendVerificationEmail(pendingVerifyEmail.trim());
+      if (res.alreadyVerified) {
+        setResendInfo(res.message || 'Votre adresse e-mail est déjà confirmée. Vous pouvez vous connecter.');
+        setResendCooldown(0);
+      } else {
+        setResendInfo(res.message || "Un nouvel e-mail de vérification vient d'être envoyé.");
+        setResendCooldown(res.cooldownSeconds || 60);
+      }
+    } catch (err: any) {
+      if (err?.data?.retryAfterSeconds) {
+        setResendCooldown(Number(err.data.retryAfterSeconds) || 60);
+      }
+      setErrorMsg(err?.message || "Impossible de renvoyer l'e-mail pour le moment.");
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -271,8 +319,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         parentalConsent,
         honeypot: honeypot.trim(),
       });
-      onAuthSuccess(user);
-      onClose();
+      if (user?.requiresEmailVerification || user?.emailVerified === false) {
+        setPendingVerifyEmail(user.email || registerEmail.trim());
+        setResendCooldown(60);
+        setResendInfo(null);
+        setErrorMsg(null);
+        setAuthMode('verify-pending');
+      } else {
+        onAuthSuccess(user);
+        onClose();
+      }
     } catch (err: any) {
       const safeErr = typeof err?.message === 'string' ? err.message : (typeof err?.error === 'string' ? err.error : 'Erreur lors de la création du compte');
       setErrorMsg(safeErr);
@@ -315,8 +371,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           )}
         </div>
 
-        {/* Tab Switcher: Connexion / Inscription (masqué en mode mot de passe oublié) */}
-        {authMode !== 'forgot-password' && (
+        {/* Tab Switcher: Connexion / Inscription (masqué en mode mot de passe oublié ou vérification e-mail) */}
+        {authMode !== 'forgot-password' && authMode !== 'verify-pending' && (
           <div className="flex items-center bg-[#E8D8C4]/60 dark:bg-zinc-800 p-1 rounded-2xl border border-[#C7B7A3]/50">
             <button
               type="button"
@@ -357,6 +413,60 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <span>{typeof errorMsg === 'string' ? errorMsg : ((errorMsg as any)?.message || (errorMsg as any)?.error || 'Une erreur est survenue')}</span>
           </div>
         ) : null}
+
+        {/* SCREEN 4: EMAIL VERIFICATION PENDING */}
+        {authMode === 'verify-pending' && (
+          <div className="space-y-4 py-2 text-center animate-fade-in">
+            <div className="w-14 h-14 rounded-2xl bg-[#E8D8C4] dark:bg-zinc-800 border border-[#C7B7A3] dark:border-zinc-700 mx-auto flex items-center justify-center text-[#6D2932] dark:text-amber-300">
+              <MailCheck className="w-7 h-7" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h4 className="text-lg font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                Confirmez votre adresse e-mail
+              </h4>
+              <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 leading-relaxed">
+                Un lien d'activation vient d'être envoyé à{' '}
+                <strong className="text-[#6D2932] dark:text-amber-200">{pendingVerifyEmail}</strong>.
+                Cliquez sur ce lien pour activer votre compte Outlys (pensez à vérifier vos courriers indésirables).
+              </p>
+            </div>
+
+            {resendInfo && (
+              <div className="p-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-start gap-2 text-left">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{resendInfo}</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              id="auth-resend-verification-btn"
+              onClick={handleResendVerification}
+              disabled={resendLoading || resendCooldown > 0 || !pendingVerifyEmail}
+              className="w-full py-2.5 px-4 rounded-full bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all shadow-sm cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${resendLoading ? 'animate-spin' : ''}`} />
+              <span>
+                {resendCooldown > 0
+                  ? `Renvoyer l'e-mail dans ${resendCooldown} s`
+                  : "Renvoyer l'e-mail de vérification"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('login');
+                setErrorMsg(null);
+                setResendInfo(null);
+              }}
+              className="text-xs font-bold text-[#6D2932] dark:text-amber-200 hover:underline cursor-pointer"
+            >
+              ← Retour à la connexion
+            </button>
+          </div>
+        )}
 
         {/* FORM 1: LOGIN */}
         {authMode === 'login' && (

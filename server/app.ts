@@ -30,7 +30,7 @@ app.use((_req, res, next) => {
       if (Array.isArray(val)) return val.map(sanitize);
       const clean: Record<string, any> = {};
       for (const [k, v] of Object.entries(val)) {
-        if (/^(password|password_hash|passwordHash|reset_password_token)$/i.test(k)) {
+        if (/^(password|password_hash|passwordHash|reset_password_token|verification_token|verificationToken)$/i.test(k)) {
           continue;
         }
         clean[k] = sanitize(v);

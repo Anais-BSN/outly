@@ -136,6 +136,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     }
     const error = new Error(errorMsg);
     (error as any).status = response.status;
+    (error as any).data = data;
     throw error;
   }
 
@@ -258,6 +259,21 @@ export const api = {
       },
       credentials: 'include',
       body: JSON.stringify({ token, password }),
+    });
+  },
+
+  async verifyEmail(token: string): Promise<{ success: boolean; message: string; user?: UserProfile }> {
+    return request<{ success: boolean; message: string; user?: UserProfile }>(
+      `/auth/verify-email?token=${encodeURIComponent(token)}`
+    );
+  },
+
+  async resendVerificationEmail(
+    email: string
+  ): Promise<{ success: boolean; message: string; alreadyVerified?: boolean; cooldownSeconds?: number }> {
+    return request(`/auth/resend-verification`, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
     });
   },
 
@@ -928,6 +944,7 @@ export const api = {
     success: boolean;
     stats: {
       totalUsers: number;
+      newUsers30d?: number;
       recentActiveUsers?: number;
       totalEvents: number;
       activeGroups: number;
@@ -935,6 +952,13 @@ export const api = {
       financialVolume?: number;
       totalMessages?: number;
       avgGroupSize?: number;
+      pendingReportsCount?: number;
+      visits?: {
+        today: number;
+        last7d: number;
+        last30d: number;
+        last12m: number;
+      };
     };
     adminEmail: string;
     timestamp: string;
@@ -946,7 +970,77 @@ export const api = {
     });
   },
 
-  // 18. Formulaire de contact
+  async getAdminReports(userId: string): Promise<{ success: boolean; reports: any[] }> {
+    return request(`/admin/reports?userId=${encodeURIComponent(userId)}`, {
+      headers: {
+        'x-user-id': userId,
+      },
+    });
+  },
+
+  async updateAdminReportStatus(
+    userId: string,
+    reportId: string,
+    status: 'pending' | 'resolved' | 'ignored'
+  ): Promise<{ success: boolean; report: any }> {
+    return request(`/admin/reports/${encodeURIComponent(reportId)}?userId=${encodeURIComponent(userId)}`, {
+      method: 'PUT',
+      headers: {
+        'x-user-id': userId,
+      },
+      body: JSON.stringify({ status, userId }),
+    });
+  },
+
+  // 18. Modération (Signalements & Blocage) & Visites
+  async createReport(data: {
+    reporterId: string;
+    reporterName?: string;
+    targetType: 'event' | 'message' | 'photo' | 'user';
+    targetId: string;
+    targetUserId?: string | null;
+    targetLabel?: string;
+    groupId?: string | null;
+    reason: string;
+    comment?: string;
+  }): Promise<{ success: boolean; id: string; message: string }> {
+    return request('/reports', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async getBlockedUsers(userId: string): Promise<Array<{ blockedId: string; blockedName: string; createdAt?: string }>> {
+    const res = await request<Array<{ blockedId: string; blockedName: string; createdAt?: string }>>(
+      `/blocks?userId=${encodeURIComponent(userId)}`
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
+  async blockUser(
+    blockerId: string,
+    blockedId: string,
+    blockedName?: string
+  ): Promise<{ success: boolean; blockedId: string; blockedName: string }> {
+    return request('/blocks', {
+      method: 'POST',
+      body: JSON.stringify({ blockerId, blockedId, blockedName }),
+    });
+  },
+
+  async unblockUser(blockerId: string, blockedId: string): Promise<{ success: boolean; blockedId: string }> {
+    return request(`/blocks/${encodeURIComponent(blockedId)}?userId=${encodeURIComponent(blockerId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async trackVisit(): Promise<{ ok: boolean }> {
+    return request('/analytics/visit', {
+      method: 'POST',
+    });
+  },
+
+  // 19. Formulaire de contact
   async sendContactMessage(data: {
     name: string;
     email: string;

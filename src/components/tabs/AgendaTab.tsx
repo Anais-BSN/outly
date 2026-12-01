@@ -23,7 +23,8 @@ import {
   UserCheck,
   X,
   History,
-  Copy
+  Copy,
+  Flag
 } from 'lucide-react';
 import { EventItem, UserProfile, GroupMember, LogisticsTask, GalleryItem, Expense } from '../../types';
 import { formatEventCardDate, formatEventCountdown, getLocalDateString } from '../../utils/formatters';
@@ -31,6 +32,7 @@ import { exportToGoogleCalendar, downloadIcsFile } from '../../utils/calendarExp
 import { EventHistoryModal } from '../modals/EventHistoryModal';
 import { EventDetailView } from '../EventDetailView';
 import { EventGuestInviteBox } from '../EventGuestInviteBox';
+import { ReportTarget } from '../modals/ReportModal';
 
 interface AgendaTabProps {
   events: EventItem[];
@@ -65,6 +67,8 @@ interface AgendaTabProps {
   onUploadEventPhoto?: (imageUrl: string, eventId: string, caption?: string) => Promise<void> | void;
   onOpenGalleryFiltered?: (eventId: string) => void;
   onOpenExpensesTab?: () => void;
+  onReport?: (target: ReportTarget) => void;
+  onBlockUser?: (userId: string, userName: string) => void;
   onViewImage?: (item: GalleryItem) => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
@@ -99,6 +103,8 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
   onUploadEventPhoto,
   onOpenGalleryFiltered,
   onOpenExpensesTab,
+  onReport,
+  onBlockUser,
   onViewImage,
   onViewAvatar,
 }) => {
@@ -323,6 +329,8 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
         onUploadEventPhoto={onUploadEventPhoto}
         onOpenGalleryFiltered={onOpenGalleryFiltered}
         onOpenExpensesTab={onOpenExpensesTab}
+        onReport={onReport}
+        onBlockUser={onBlockUser}
         onViewImage={onViewImage}
         onViewAvatar={onViewAvatar}
       />
@@ -618,6 +626,25 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
                                 className="p-1.5 rounded-lg text-[#6D2932] dark:text-zinc-300 hover:bg-[#FFF9EB]/80 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
                               >
                                 <Edit className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {onReport && event.organizerId !== currentUser.id && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onReport({
+                                    targetType: 'event',
+                                    targetId: event.id,
+                                    targetUserId: event.organizerId,
+                                    targetUserName: event.organizerName,
+                                    targetLabel: event.title,
+                                    groupId: event.groupId,
+                                  })
+                                }
+                                title="Signaler cet événement"
+                                className="p-1.5 rounded-lg text-[#6D2932]/80 dark:text-amber-200 hover:bg-[#FFF9EB]/80 dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+                              >
+                                <Flag className="w-3.5 h-3.5" />
                               </button>
                             )}
                             {onDeleteEvent && (

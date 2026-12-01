@@ -132,10 +132,64 @@ const ensureLot70ASchema = () => {
   return lot70ASchemaPromise;
 };
 
+let lot70BSchemaPromise: Promise<void> | null = null;
+const ensureLot70BSchema = () => {
+  if (!lot70BSchemaPromise) {
+    lot70BSchemaPromise = (async () => {
+      try {
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT TRUE;`);
+        await query(`UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL;`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token VARCHAR(255);`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token_expires TIMESTAMP WITH TIME ZONE;`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_last_sent_at TIMESTAMP WITH TIME ZONE;`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS reports (
+            id VARCHAR(100) PRIMARY KEY,
+            reporter_id VARCHAR(100) NOT NULL,
+            reporter_name VARCHAR(255) DEFAULT '',
+            target_type VARCHAR(50) NOT NULL,
+            target_id VARCHAR(100) NOT NULL,
+            target_user_id VARCHAR(100),
+            target_label TEXT DEFAULT '',
+            group_id VARCHAR(100),
+            reason VARCHAR(100) NOT NULL,
+            comment TEXT DEFAULT '',
+            status VARCHAR(50) DEFAULT 'pending',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at DESC);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS user_blocks (
+            blocker_id VARCHAR(100) NOT NULL,
+            blocked_id VARCHAR(100) NOT NULL,
+            blocked_name VARCHAR(255) DEFAULT '',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            PRIMARY KEY (blocker_id, blocked_id)
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker_id ON user_blocks(blocker_id);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS daily_visits (
+            visit_date DATE PRIMARY KEY,
+            visit_count INTEGER NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+      } catch (err) {
+        console.error('Lot 70B schema migration warning:', err);
+      }
+    })();
+  }
+  return lot70BSchemaPromise;
+};
+
 // Auto-migrations: ajouter les colonnes et tables requises si nécessaire
 (async () => {
   try {
     await ensureLot70ASchema();
+    await ensureLot70BSchema();
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255) UNIQUE;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_password_token VARCHAR(255);`);
@@ -314,6 +368,7 @@ function validatePasswordRules(pwd: string): string | null {
 // Inscription (Champ unique "Nom" avec support complet des émojis et caractères Unicode)
 apiRouter.post('/auth/register', async (req: Request, res: Response) => {
   try {
+    await ensureLot70BSchema();
     const { name, firstName, lastName = '', email, handle, password, avatar, birthDate, birth_date, parentalConsent, website, website_hp, honeypot } = req.body;
 
     // Protection anti-spam par champ piège invisible (honeypot)
@@ -365,6 +420,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     }
 
     const cleanHandle = handle.startsWith('@') ? handle.trim() : `@${handle.trim()}`;
+    const cleanEmail = email.trim().toLowerCase();
 
     // Vérifier si le pseudo est déjà pris
     const handleExists = await query(`SELECT id FROM users WHERE handle ILIKE $1`, [cleanHandle]);
@@ -373,7 +429,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     }
 
     // Vérifier si l'e-mail est déjà utilisé
-    const emailExists = await query(`SELECT id FROM users WHERE email ILIKE $1`, [email.trim()]);
+    const emailExists = await query(`SELECT id FROM users WHERE email ILIKE $1`, [cleanEmail]);
     if (emailExists.rows.length > 0) {
       return res.status(400).json({ error: 'Un compte avec cet e-mail existe déjà' });
     }
@@ -382,18 +438,166 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
     const userAvatar =
       avatar ||
       'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80';
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
     const insertRes = await query(
-      `INSERT INTO users (id, name, email, handle, avatar, shares, theme_preference, password_hash, birth_date, last_active_at)
-       VALUES ($1, $2, $3, $4, $5, 1, 'light', $6, $7, NOW())
-       RETURNING id, name, name as "firstName", '' as "lastName", email, handle, avatar, shares, theme_preference as "themePreference", birth_date as "birthDate"`,
-      [userId, displayName, email, cleanHandle, userAvatar, password, rawBirthDate]
+      `INSERT INTO users (
+         id, name, email, handle, avatar, shares, theme_preference, password_hash, birth_date,
+         email_verified, verification_token, verification_token_expires, verification_last_sent_at, last_active_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 1, 'light', $6, $7, FALSE, $8, $9, NOW(), NOW())
+       RETURNING id, name, name as "firstName", '' as "lastName", email, handle, avatar, shares,
+                 theme_preference as "themePreference", birth_date as "birthDate", email_verified as "emailVerified"`,
+      [userId, displayName, cleanEmail, cleanHandle, userAvatar, password, rawBirthDate, verificationToken, verificationExpires]
     );
 
-    // Nouveau compte vierge : 0 groupe, 0 ami, 0 sortie, 0 notification
-    res.json(insertRes.rows[0]);
+    // Envoi de l'e-mail de confirmation via Resend
+    await emailService.sendEmailVerification({
+      toEmail: cleanEmail,
+      userName: displayName,
+      token: verificationToken,
+    });
+
+    res.json({
+      ...insertRes.rows[0],
+      emailVerified: false,
+      requiresEmailVerification: true,
+      message: 'Un e-mail de vérification vient d’être envoyé à votre adresse.',
+    });
   } catch (err: any) {
     console.error('Error in POST /auth/register:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Vérification de l'adresse e-mail via le lien reçu
+apiRouter.get(['/auth/verify-email', '/auth/verify-email/:token'], async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const token = String(req.params.token || req.query.token || '').trim();
+    if (!token) {
+      return res.status(400).json({ error: 'Jeton de vérification manquant.' });
+    }
+
+    const userRes = await query(
+      `SELECT id, name, name as "firstName", '' as "lastName",
+              email, handle, avatar, shares, theme_preference as "themePreference",
+              birth_date as "birthDate", email_verified as "emailVerified",
+              verification_token_expires as "expiresAt"
+       FROM users
+       WHERE verification_token = $1
+       LIMIT 1`,
+      [token]
+    );
+
+    if (userRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Ce lien de vérification est invalide ou a déjà été utilisé.' });
+    }
+
+    const user = userRes.rows[0];
+    if (user.expiresAt && new Date(user.expiresAt).getTime() < Date.now()) {
+      return res.status(410).json({
+        error: 'Ce lien de vérification a expiré. Demandez-en un nouveau ci-dessous.',
+        expired: true,
+        email: user.email,
+      });
+    }
+
+    await query(
+      `UPDATE users
+       SET email_verified = TRUE,
+           verification_token = NULL,
+           verification_token_expires = NULL,
+           last_active_at = NOW()
+       WHERE id = $1`,
+      [user.id]
+    );
+
+    const { expiresAt, ...profile } = user;
+    res.json({
+      success: true,
+      message: 'Votre adresse e-mail est confirmée ! Votre compte Outlys est maintenant actif.',
+      user: { ...profile, emailVerified: true },
+    });
+  } catch (err: any) {
+    console.error('Error in GET /auth/verify-email:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Renvoi de l'e-mail de vérification (protégé contre le spam : 60s entre deux envois)
+apiRouter.post('/auth/resend-verification', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: 'Adresse e-mail requise.' });
+    }
+
+    const userRes = await query(
+      `SELECT id, name, email, COALESCE(email_verified, TRUE) as "emailVerified",
+              verification_last_sent_at as "lastSentAt"
+       FROM users
+       WHERE email ILIKE $1 AND COALESCE(is_deleted, false) = false
+       LIMIT 1`,
+      [email]
+    );
+
+    if (userRes.rows.length === 0) {
+      return res.json({
+        success: true,
+        message: 'Si un compte non vérifié existe avec cette adresse, un nouvel e-mail a été envoyé.',
+        cooldownSeconds: 60,
+      });
+    }
+
+    const user = userRes.rows[0];
+    if (user.emailVerified) {
+      return res.json({
+        success: true,
+        alreadyVerified: true,
+        message: 'Cette adresse e-mail est déjà confirmée. Vous pouvez vous connecter.',
+      });
+    }
+
+    // Protection anti-spam : minimum 60 secondes entre deux envois
+    if (user.lastSentAt) {
+      const elapsedSec = Math.floor((Date.now() - new Date(user.lastSentAt).getTime()) / 1000);
+      if (elapsedSec < 60) {
+        const retryAfterSeconds = 60 - elapsedSec;
+        return res.status(429).json({
+          error: `Veuillez patienter ${retryAfterSeconds} seconde${retryAfterSeconds > 1 ? 's' : ''} avant de renvoyer l'e-mail.`,
+          retryAfterSeconds,
+        });
+      }
+    }
+
+    const newToken = crypto.randomBytes(32).toString('hex');
+    const newExpires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+    await query(
+      `UPDATE users
+       SET verification_token = $1,
+           verification_token_expires = $2,
+           verification_last_sent_at = NOW()
+       WHERE id = $3`,
+      [newToken, newExpires, user.id]
+    );
+
+    await emailService.sendEmailVerification({
+      toEmail: user.email,
+      userName: user.name,
+      token: newToken,
+    });
+
+    res.json({
+      success: true,
+      message: 'Un nouvel e-mail de vérification vient d’être envoyé.',
+      cooldownSeconds: 60,
+    });
+  } catch (err: any) {
+    console.error('Error in POST /auth/resend-verification:', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -401,6 +605,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
 // Connexion e-mail + mot de passe
 apiRouter.post('/auth/login', async (req: Request, res: Response) => {
   try {
+    await ensureLot70BSchema();
     const { emailOrHandle, password } = req.body;
 
     if (!emailOrHandle || !emailOrHandle.trim()) {
@@ -413,9 +618,10 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
 
     const result = await query(
       `SELECT id, name, name as "firstName", '' as "lastName",
-              email, handle, avatar, shares, theme_preference as "themePreference", birth_date as "birthDate", password_hash
+              email, handle, avatar, shares, theme_preference as "themePreference",
+              birth_date as "birthDate", COALESCE(email_verified, TRUE) as "emailVerified", password_hash
        FROM users
-       WHERE email ILIKE $1 OR handle ILIKE $1
+       WHERE (email ILIKE $1 OR handle ILIKE $1) AND COALESCE(is_deleted, false) = false
        LIMIT 1`,
       [emailOrHandle.trim()]
     );
@@ -429,6 +635,15 @@ apiRouter.post('/auth/login', async (req: Request, res: Response) => {
     // Vérification réelle du mot de passe en base de données
     if (!user.password_hash || user.password_hash !== password.trim()) {
       return res.status(401).json({ error: 'Mot de passe incorrect' });
+    }
+
+    // Bloquer la connexion tant que l'adresse e-mail d'un nouveau compte n'est pas confirmée
+    if (user.emailVerified === false) {
+      return res.status(403).json({
+        error: 'Veuillez confirmer votre adresse e-mail via le lien reçu avant de vous connecter.',
+        requiresEmailVerification: true,
+        email: user.email,
+      });
     }
 
     // Mise à jour de la dernière activité
@@ -5731,33 +5946,197 @@ const getAdminEmailsList = (): string[] => {
   }
 };
 
-apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
+const verifyAdminRequest = async (req: Request, res: Response): Promise<{ ok: boolean; adminEmail?: string }> => {
+  const userId = ((req.headers['x-user-id'] || req.query.userId || req.body?.userId) as string)?.trim();
+  if (!userId || userId === 'user-me') {
+    res.status(401).json({ error: 'Session non authentifiée' });
+    return { ok: false };
+  }
+
+  const userRes = await query(
+    `SELECT email FROM users WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+    [userId]
+  );
+
+  if (userRes.rows.length === 0) {
+    res.status(401).json({ error: 'Compte utilisateur introuvable ou inactif' });
+    return { ok: false };
+  }
+
+  const userEmail = typeof userRes.rows[0]?.email === 'string' ? userRes.rows[0].email.trim().toLowerCase() : '';
+  const allowedAdmins = getAdminEmailsList();
+  if (!userEmail || !Array.isArray(allowedAdmins) || !allowedAdmins.includes(userEmail)) {
+    console.warn(`[AdminSite Security] Tentative d'accès non autorisée par "${userEmail}"`);
+    res.status(403).json({ error: 'Accès strictement réservé à l’administrateur.' });
+    return { ok: false };
+  }
+
+  return { ok: true, adminEmail: userEmail };
+};
+
+// ==========================================
+// 19. MODÉRATION (SIGNALER & BLOQUER) & SUIVI VISITES
+// ==========================================
+
+apiRouter.post('/reports', async (req: Request, res: Response) => {
   try {
-    const userId = ((req.headers['x-user-id'] || req.query.userId) as string)?.trim();
+    await ensureLot70BSchema();
+    const {
+      reporterId,
+      reporterName = '',
+      targetType,
+      targetId,
+      targetUserId = null,
+      targetLabel = '',
+      groupId = null,
+      reason,
+      comment = '',
+    } = req.body;
+
+    if (!reporterId || reporterId === 'user-me') {
+      return res.status(401).json({ error: 'Session non authentifiée' });
+    }
+    if (!targetType || !targetId || !reason) {
+      return res.status(400).json({ error: 'Informations de signalement incomplètes.' });
+    }
+
+    let finalReporterName = String(reporterName || '').trim();
+    if (!finalReporterName) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [reporterId]);
+      finalReporterName = uRes.rows[0]?.name || 'Utilisateur';
+    }
+
+    const reportId = `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await query(
+      `INSERT INTO reports (id, reporter_id, reporter_name, target_type, target_id, target_user_id, target_label, group_id, reason, comment, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', NOW(), NOW())`,
+      [
+        reportId,
+        reporterId,
+        finalReporterName,
+        String(targetType).trim(),
+        String(targetId).trim(),
+        targetUserId ? String(targetUserId).trim() : null,
+        String(targetLabel || '').trim().slice(0, 300),
+        groupId ? String(groupId).trim() : null,
+        String(reason).trim(),
+        String(comment || '').trim().slice(0, 1000),
+      ]
+    );
+
+    res.json({
+      success: true,
+      id: reportId,
+      message: 'Merci, votre signalement a bien été transmis à l’équipe de modération.',
+    });
+  } catch (err: any) {
+    console.error('Error in POST /reports:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.get('/blocks', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const userId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
     if (!userId || userId === 'user-me') {
+      return res.json([]);
+    }
+
+    const result = await query(
+      `SELECT blocked_id as "blockedId", blocked_name as "blockedName", created_at as "createdAt"
+       FROM user_blocks
+       WHERE blocker_id = $1
+       ORDER BY created_at DESC`,
+      [userId]
+    );
+    res.json(result.rows);
+  } catch (err: any) {
+    console.error('Error in GET /blocks:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.post('/blocks', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const { blockerId, blockedId, blockedName = '' } = req.body;
+    if (!blockerId || blockerId === 'user-me' || !blockedId) {
+      return res.status(400).json({ error: 'Identifiants requis pour bloquer un utilisateur.' });
+    }
+    if (blockerId === blockedId) {
+      return res.status(400).json({ error: 'Vous ne pouvez pas vous bloquer vous-même.' });
+    }
+
+    let finalBlockedName = String(blockedName || '').trim();
+    if (!finalBlockedName) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [blockedId]);
+      finalBlockedName = uRes.rows[0]?.name || 'Utilisateur';
+    }
+
+    await query(
+      `INSERT INTO user_blocks (blocker_id, blocked_id, blocked_name, created_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (blocker_id, blocked_id) DO UPDATE SET blocked_name = EXCLUDED.blocked_name`,
+      [blockerId, blockedId, finalBlockedName]
+    );
+
+    res.json({
+      success: true,
+      blockedId,
+      blockedName: finalBlockedName,
+    });
+  } catch (err: any) {
+    console.error('Error in POST /blocks:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.delete('/blocks/:blockedId', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const { blockedId } = req.params;
+    const blockerId = String(req.query.userId || req.headers['x-user-id'] || '').trim();
+    if (!blockerId) {
       return res.status(401).json({ error: 'Session non authentifiée' });
     }
 
-    // Vérification stricte en base de données de l'adresse email de l'administrateur
-    const userRes = await query(
-      `SELECT email FROM users WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
-      [userId]
+    await query(`DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2`, [blockerId, blockedId]);
+    res.json({ success: true, blockedId });
+  } catch (err: any) {
+    console.error('Error in DELETE /blocks/:blockedId:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Suivi léger des visites (1 ligne par jour incrémentée, appelé 1 fois par session navigateur)
+apiRouter.post('/analytics/visit', async (_req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    await query(
+      `INSERT INTO daily_visits (visit_date, visit_count, updated_at)
+       VALUES (CURRENT_DATE, 1, NOW())
+       ON CONFLICT (visit_date)
+       DO UPDATE SET visit_count = daily_visits.visit_count + 1, updated_at = NOW()`
     );
+    res.json({ ok: true });
+  } catch (err: any) {
+    console.error('Error in POST /analytics/visit:', err);
+    res.status(200).json({ ok: false });
+  }
+});
 
-    if (userRes.rows.length === 0) {
-      return res.status(401).json({ error: 'Compte utilisateur introuvable ou inactif' });
-    }
-
-    const userEmail = typeof userRes.rows[0]?.email === 'string' ? userRes.rows[0].email.trim().toLowerCase() : '';
-    const allowedAdmins = getAdminEmailsList();
-    if (!userEmail || !Array.isArray(allowedAdmins) || !allowedAdmins.includes(userEmail)) {
-      console.warn(`[AdminSite Security] Tentative d'accès non autorisée par "${userEmail}" (Admins autorisés: ${allowedAdmins.join(', ')})`);
-      return res.status(403).json({ error: 'Accès strictement réservé à l’administrateur.' });
-    }
+apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const userEmail = auth.adminEmail || 'contact@outlys.fr';
 
     // Récupération des métriques analytiques stratégiques en requêtes parallèles sécurisées
     const [
       usersCountRes,
+      newUsers30dRes,
       recentActiveRes,
       eventsCountRes,
       groupsCountRes,
@@ -5765,8 +6144,11 @@ apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
       financialVolumeRes,
       messagesCountRes,
       groupMembersCountRes,
+      visitsRes,
+      pendingReportsRes,
     ] = await Promise.all([
       query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false`),
+      query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false AND NOT id LIKE 'user-virt-%' AND created_at >= NOW() - INTERVAL '30 days'`),
       query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false AND (last_active_at >= NOW() - INTERVAL '7 days' OR created_at >= NOW() - INTERVAL '7 days')`),
       query(`SELECT COUNT(*)::int as count FROM events`),
       query(`SELECT COUNT(*)::int as count FROM groups`),
@@ -5774,6 +6156,15 @@ apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
       query(`SELECT COALESCE(SUM(amount), 0)::float as sum FROM expenses`),
       query(`SELECT COUNT(*)::int as count FROM chat_messages`),
       query(`SELECT COUNT(*)::int as count FROM group_members`),
+      query(`
+        SELECT
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date = CURRENT_DATE), 0)::int as today,
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '6 days'), 0)::int as "last7d",
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '29 days'), 0)::int as "last30d",
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '364 days'), 0)::int as "last12m"
+        FROM daily_visits
+      `).catch(() => ({ rows: [{ today: 0, last7d: 0, last30d: 0, last12m: 0 }] })),
+      query(`SELECT COUNT(*)::int as count FROM reports WHERE status = 'pending'`).catch(() => ({ rows: [{ count: 0 }] })),
     ]);
 
     const totalGroups = groupsCountRes.rows[0]?.count || 0;
@@ -5782,13 +6173,15 @@ apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
     const financialVolume = Math.round(((financialVolumeRes.rows[0]?.sum as number) || 0) * 100) / 100;
     const totalMessages = messagesCountRes.rows[0]?.count || 0;
     const recentActiveUsers = recentActiveRes.rows[0]?.count || 0;
+    const visitRow = visitsRes.rows[0] || { today: 0, last7d: 0, last30d: 0, last12m: 0 };
 
     res.json({
       success: true,
-      adminEmail: userEmail || 'contact@outlys.fr',
+      adminEmail: userEmail,
       timestamp: new Date().toISOString(),
       stats: {
         totalUsers: usersCountRes.rows[0]?.count || 0,
+        newUsers30d: newUsers30dRes.rows[0]?.count || 0,
         recentActiveUsers,
         totalEvents: eventsCountRes.rows[0]?.count || 0,
         activeGroups: totalGroups,
@@ -5796,10 +6189,85 @@ apiRouter.get('/admin/stats', async (req: Request, res: Response) => {
         financialVolume,
         totalMessages,
         avgGroupSize,
+        pendingReportsCount: pendingReportsRes.rows[0]?.count || 0,
+        visits: {
+          today: Number(visitRow.today) || 0,
+          last7d: Number(visitRow.last7d) || 0,
+          last30d: Number(visitRow.last30d) || 0,
+          last12m: Number(visitRow.last12m) || 0,
+        },
       },
     });
   } catch (err: any) {
     console.error('Error in GET /admin/stats:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// File de modération (Signalements) réservée à l'administrateur
+apiRouter.get('/admin/reports', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+
+    const result = await query(
+      `SELECT id, reporter_id as "reporterId", reporter_name as "reporterName",
+              target_type as "targetType", target_id as "targetId",
+              target_user_id as "targetUserId", target_label as "targetLabel",
+              group_id as "groupId", reason, comment, status,
+              created_at as "createdAt", updated_at as "updatedAt"
+       FROM reports
+       ORDER BY
+         CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC,
+         created_at DESC
+       LIMIT 200`
+    );
+
+    res.json({
+      success: true,
+      reports: result.rows,
+    });
+  } catch (err: any) {
+    console.error('Error in GET /admin/reports:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.put('/admin/reports/:id', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+
+    const { id } = req.params;
+    const { status } = req.body;
+    if (!['pending', 'resolved', 'ignored'].includes(status)) {
+      return res.status(400).json({ error: 'Statut de modération invalide.' });
+    }
+
+    const result = await query(
+      `UPDATE reports
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, reporter_id as "reporterId", reporter_name as "reporterName",
+                 target_type as "targetType", target_id as "targetId",
+                 target_user_id as "targetUserId", target_label as "targetLabel",
+                 group_id as "groupId", reason, comment, status,
+                 created_at as "createdAt", updated_at as "updatedAt"`,
+      [status, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Signalement introuvable.' });
+    }
+
+    res.json({
+      success: true,
+      report: result.rows[0],
+    });
+  } catch (err: any) {
+    console.error('Error in PUT /admin/reports/:id:', err);
     res.status(500).json({ error: err.message });
   }
 });

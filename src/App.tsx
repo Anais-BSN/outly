@@ -43,6 +43,9 @@ import { AdminSite } from './components/AdminSite';
 import { isUserAdmin } from './utils/admin';
 import { NotFoundPage } from './components/NotFoundPage';
 import { PublicEventRsvpPage } from './components/PublicEventRsvpPage';
+import { VerifyEmailPage } from './components/VerifyEmailPage';
+import { HelpGuideModal } from './components/modals/HelpGuideModal';
+import { ReportModal, ReportTarget } from './components/modals/ReportModal';
 import { formatDateOnly } from './utils/formatters';
 
 // API Client & Types
@@ -83,6 +86,7 @@ import {
   AppNotification,
   GroupMember,
   GroupCallSession,
+  BlockedUser,
 } from './types';
 import { Loader2, RefreshCw, PlusCircle, UserPlus, Users } from 'lucide-react';
 
@@ -179,6 +183,17 @@ export default function App() {
   const [settlements, setSettlements] = useState<DebtSettlement[]>([]);
   const [friends, setFriends] = useState<Friend[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
+  const [isHelpGuideOpen, setIsHelpGuideOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
+  const [verifyEmailToken, setVerifyEmailToken] = useState<string | null>(() => {
+    const p = window.location.pathname;
+    if (p === '/verify-email' || p.startsWith('/verify-email/')) {
+      const sp = new URLSearchParams(window.location.search);
+      return sp.get('token') || p.replace('/verify-email', '').replace(/^\//, '').split('/')[0] || null;
+    }
+    return null;
+  });
 
   // Modal / View states
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -213,6 +228,7 @@ export default function App() {
   });
   const [legalDocRoute, setLegalDocRoute] = useState<LegalDocType | null>(() => {
     const p = window.location.pathname.toLowerCase();
+    if (p.startsWith('/a-propos') || p.startsWith('/apropos')) return 'apropos';
     if (p.startsWith('/mentions-legales') || p.startsWith('/mentions')) return 'mentions';
     if (p.startsWith('/cgu')) return 'cgu';
     if (p.startsWith('/politique-de-confidentialite') || p.startsWith('/confidentialite') || p.startsWith('/rgpd')) return 'confidentialite';
@@ -225,9 +241,9 @@ export default function App() {
     const p = window.location.pathname.toLowerCase();
     if (p === '' || p === '/' || p === '/index.html') return false;
     if (p.startsWith('/telecharger') || p.startsWith('/download')) return false;
-    if (p.startsWith('/reset-password')) return false;
+    if (p.startsWith('/reset-password') || p.startsWith('/verify-email')) return false;
     if (p.startsWith('/admin')) return false;
-    if (p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique')) return false;
+    if (p.startsWith('/a-propos') || p.startsWith('/apropos') || p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique')) return false;
     if (p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group') || p.startsWith('/rsvp/')) return false;
     return true;
   });
@@ -296,12 +312,13 @@ export default function App() {
         localStorage.removeItem('outly_user_profile');
         await clearNativeSession();
         setCurrentUser(null);
-        const isResetRoute = window.location.pathname.startsWith('/reset-password') || window.location.search.includes('token=');
+        const isResetRoute = window.location.pathname.startsWith('/reset-password') || (window.location.search.includes('token=') && !window.location.pathname.startsWith('/verify-email'));
+        const isVerifyRoute = window.location.pathname.startsWith('/verify-email');
         const isDownloadRoute = window.location.pathname.startsWith('/telecharger') || window.location.pathname.startsWith('/download');
-        const isLegalRoute = window.location.pathname.startsWith('/mentions') || window.location.pathname.startsWith('/cgu') || window.location.pathname.startsWith('/confidentialite') || window.location.pathname.startsWith('/politique') || window.location.pathname.startsWith('/rgpd');
+        const isLegalRoute = window.location.pathname.startsWith('/a-propos') || window.location.pathname.startsWith('/apropos') || window.location.pathname.startsWith('/mentions') || window.location.pathname.startsWith('/cgu') || window.location.pathname.startsWith('/confidentialite') || window.location.pathname.startsWith('/politique') || window.location.pathname.startsWith('/rgpd');
         const isAdminRoute = window.location.pathname.startsWith('/admin');
         const isPublicRsvpRoute = window.location.pathname.startsWith('/rsvp/');
-        if (!isResetRoute && !isDownloadRoute && !isLegalRoute && !isAdminRoute && !isPublicRsvpRoute && !isNotFoundPage) {
+        if (!isResetRoute && !isVerifyRoute && !isDownloadRoute && !isLegalRoute && !isAdminRoute && !isPublicRsvpRoute && !isNotFoundPage) {
           setIsAuthOpen(true);
         }
         setIsLoading(false);
@@ -330,6 +347,7 @@ export default function App() {
         settlementsRes,
         friendsRes,
         notifsRes,
+        blockedRes,
       ] = await Promise.all([
         api.getUser(activeUserId),
         api.getGroups(activeUserId),
@@ -342,6 +360,7 @@ export default function App() {
         api.getSettlements(),
         api.getFriends(activeUserId),
         api.getNotifications(activeUserId),
+        api.getBlockedUsers(activeUserId).catch(() => []),
       ]);
 
       if (userRes && typeof userRes === 'object' && userRes.id) {
@@ -384,6 +403,7 @@ export default function App() {
       setSettlements(Array.isArray(settlementsRes) ? settlementsRes.filter(Boolean) : []);
       setFriends(Array.isArray(friendsRes) ? friendsRes.filter(Boolean) : []);
       setNotifications(Array.isArray(notifsRes) ? notifsRes.filter(Boolean) : []);
+      setBlockedUsers(Array.isArray(blockedRes) ? blockedRes.filter(Boolean) : []);
     } catch (err: any) {
       console.error('Failed to load data from PostgreSQL database:', err);
       // En cas d'erreur d'authentification ou session introuvable : purge immédiate et affichage du login sans fallback
@@ -1019,6 +1039,18 @@ export default function App() {
     };
   }, []);
 
+  // Suivi discret des visites : un seul appel par session navigateur
+  useEffect(() => {
+    try {
+      if (!sessionStorage.getItem('outlys_visit_tracked')) {
+        sessionStorage.setItem('outlys_visit_tracked', '1');
+        api.trackVisit().catch(() => {});
+      }
+    } catch {
+      // Ignorer si sessionStorage indisponible
+    }
+  }, []);
+
   useEffect(() => {
     loadData();
   }, [loadData]);
@@ -1046,6 +1078,17 @@ export default function App() {
           }
         }
 
+        // 0a. Email Verification route (/verify-email?token=... or /verify-email/:token)
+        if (pathname === '/verify-email' || pathname.startsWith('/verify-email/')) {
+          const vTok = tokenParam || pathname.replace('/verify-email', '').replace(/^\//, '').split('/')[0]?.trim();
+          if (vTok) {
+            setVerifyEmailToken(vTok);
+            setIsAuthOpen(false);
+            setIsNotFoundPage(false);
+            return;
+          }
+        }
+
         // 0b. Download page route (/telecharger, /download)
         if (pathname === '/telecharger' || pathname.startsWith('/telecharger/') || pathname === '/download' || pathname.startsWith('/download/')) {
           setIsDownloadPage(true);
@@ -1054,7 +1097,7 @@ export default function App() {
         }
 
         // 1. Password reset route (supports /reset-password, /reset-password?token=..., /reset-password/:token, or ?token=...)
-        if (pathname === '/reset-password' || pathname.startsWith('/reset-password/') || (tokenParam && !pathname.startsWith('/invite') && !pathname.startsWith('/join'))) {
+        if (pathname === '/reset-password' || pathname.startsWith('/reset-password/') || (tokenParam && !pathname.startsWith('/invite') && !pathname.startsWith('/join') && !pathname.startsWith('/verify-email'))) {
           const token = tokenParam || (pathname.startsWith('/reset-password') ? pathname.replace('/reset-password', '').replace(/^\//, '') : null);
           if (token) {
             setResetPasswordToken(token);
@@ -1098,17 +1141,25 @@ export default function App() {
       } else {
         setPublicRsvpToken(null);
       }
+      if (p === '/verify-email' || p.startsWith('/verify-email/')) {
+        const sp = new URLSearchParams(window.location.search);
+        const vTok = sp.get('token') || window.location.pathname.replace('/verify-email', '').replace(/^\//, '').split('/')[0]?.trim();
+        setVerifyEmailToken(vTok || null);
+      } else {
+        setVerifyEmailToken(null);
+      }
       setIsDownloadPage(p.startsWith('/telecharger') || p.startsWith('/download'));
       setIsAdminPage(p.startsWith('/admin'));
-      if (p.startsWith('/mentions-legales') || p.startsWith('/mentions')) setLegalDocRoute('mentions');
+      if (p.startsWith('/a-propos') || p.startsWith('/apropos')) setLegalDocRoute('apropos');
+      else if (p.startsWith('/mentions-legales') || p.startsWith('/mentions')) setLegalDocRoute('mentions');
       else if (p.startsWith('/cgu')) setLegalDocRoute('cgu');
       else if (p.startsWith('/politique-de-confidentialite') || p.startsWith('/confidentialite') || p.startsWith('/rgpd')) setLegalDocRoute('confidentialite');
       else setLegalDocRoute(null);
 
       const isValid = p === '' || p === '/' || p === '/index.html' ||
         p.startsWith('/telecharger') || p.startsWith('/download') ||
-        p.startsWith('/reset-password') || p.startsWith('/admin') ||
-        p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique') ||
+        p.startsWith('/reset-password') || p.startsWith('/verify-email') || p.startsWith('/admin') ||
+        p.startsWith('/a-propos') || p.startsWith('/apropos') || p.startsWith('/mentions') || p.startsWith('/cgu') || p.startsWith('/confidentialite') || p.startsWith('/rgpd') || p.startsWith('/politique') ||
         p.startsWith('/join') || p.startsWith('/invite') || p.startsWith('/group') || p.startsWith('/rsvp/');
       setIsNotFoundPage(!isValid);
     };
@@ -1277,20 +1328,32 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
+  const blockedUserIds = useMemo(
+    () => (Array.isArray(blockedUsers) ? blockedUsers.map((b) => b.blockedId).filter(Boolean) : []),
+    [blockedUsers]
+  );
+
+  const blockedUserIdSet = useMemo(() => new Set(blockedUserIds), [blockedUserIds]);
+
   const groupEvents = useMemo(() => {
     const seen = new Set<string>();
     const safeEvents = Array.isArray(events) ? events.filter(Boolean) : [];
     return safeEvents.filter((e) => {
       if (!e || e.groupId !== activeGroupId) return false;
+      if (e.organizerId && blockedUserIdSet.has(e.organizerId)) return false;
       if (seen.has(e.id)) return false;
       seen.add(e.id);
       return true;
     });
-  }, [events, activeGroupId]);
+  }, [events, activeGroupId, blockedUserIdSet]);
 
-  const groupMessages = (Array.isArray(messages) ? messages : []).filter((m) => m && m.groupId === activeGroupId);
+  const groupMessages = (Array.isArray(messages) ? messages : []).filter(
+    (m) => m && m.groupId === activeGroupId && !(m.senderId && blockedUserIdSet.has(m.senderId))
+  );
   const groupPolls = (Array.isArray(polls) ? polls : []).filter((p) => p && p.groupId === activeGroupId);
-  const groupGallery = (Array.isArray(galleryItems) ? galleryItems : []).filter((item) => item && item.groupId === activeGroupId);
+  const groupGallery = (Array.isArray(galleryItems) ? galleryItems : []).filter(
+    (item) => item && item.groupId === activeGroupId && !(item.uploaderId && blockedUserIdSet.has(item.uploaderId))
+  );
   const groupTasks = (Array.isArray(tasks) ? tasks : []).filter((t) => t && t.groupId === activeGroupId);
   const groupExpenses = (Array.isArray(expenses) ? expenses : []).filter((exp) => exp && exp.groupId === activeGroupId);
 
@@ -1497,6 +1560,40 @@ export default function App() {
     setEvents((prev) =>
       prev.map((e) => (e.id === eventId ? { ...e, publicRsvpToken: token } : e))
     );
+  };
+
+  // Handlers: Blocage & déblocage d'utilisateurs (Modération App Store / Play Store)
+  const handleBlockUser = async (targetUserId: string, targetUserName: string) => {
+    if (!currentUser || !targetUserId || targetUserId === currentUser.id) return;
+    setBlockedUsers((prev) => {
+      if (prev.some((b) => b.blockedId === targetUserId)) return prev;
+      return [{ blockedId: targetUserId, blockedName: targetUserName || 'Utilisateur', createdAt: new Date().toISOString() }, ...prev];
+    });
+    setInviteToast({
+      text: `${targetUserName || 'Cet utilisateur'} a été bloqué. Ses messages et contenus sont désormais masqués pour vous.`,
+      success: true,
+    });
+    setTimeout(() => setInviteToast(null), 5000);
+    try {
+      await api.blockUser(currentUser.id, targetUserId, targetUserName);
+    } catch (err) {
+      console.error('Error blocking user in PostgreSQL:', err);
+    }
+  };
+
+  const handleUnblockUser = async (targetUserId: string) => {
+    if (!currentUser || !targetUserId) return;
+    setBlockedUsers((prev) => prev.filter((b) => b.blockedId !== targetUserId));
+    setInviteToast({
+      text: 'Utilisateur débloqué. Ses contenus sont de nouveau visibles.',
+      success: true,
+    });
+    setTimeout(() => setInviteToast(null), 4000);
+    try {
+      await api.unblockUser(currentUser.id, targetUserId);
+    } catch (err) {
+      console.error('Error unblocking user in PostgreSQL:', err);
+    }
   };
 
   // Handlers: Chat Message & Emoji Reactions
@@ -2730,6 +2827,29 @@ export default function App() {
     partage_frais: 0,
   };
 
+  // Page dédiée de vérification d'adresse e-mail (/verify-email?token=...)
+  if (verifyEmailToken) {
+    return (
+      <VerifyEmailPage
+        token={verifyEmailToken}
+        onVerified={(verifiedUser) => {
+          setVerifyEmailToken(null);
+          window.history.replaceState({}, '', '/');
+          if (verifiedUser && verifiedUser.id) {
+            handleAuthSuccess(verifiedUser);
+          } else {
+            setIsAuthOpen(true);
+          }
+        }}
+        onGoHome={() => {
+          setVerifyEmailToken(null);
+          window.history.replaceState({}, '', '/');
+          setIsAuthOpen(true);
+        }}
+      />
+    );
+  }
+
   // Page publique RSVP sans compte (/rsvp/:token) — accessible directement sans connexion
   if (publicRsvpToken) {
     return (
@@ -2886,13 +3006,13 @@ export default function App() {
             onOpenDrawer={() => setIsDrawerOpen(true)}
             onOpenSearchFriends={() => setIsFriendsOpen(true)}
             onOpenNotifications={() => setIsNotificationsOpen(true)}
+            onOpenHelpGuide={() => setIsHelpGuideOpen(true)}
             onGoHome={() => {
               setActiveGroupId('');
               localStorage.removeItem('outly_active_group_id');
             }}
             unreadNotificationsCount={unreadNotifsCount}
             isDarkMode={isDarkMode}
-            onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
           />
 
           {/* Main Content Area */}
@@ -3110,6 +3230,8 @@ export default function App() {
                     setActiveTab('galerie');
                   }}
                   onOpenExpensesTab={() => setActiveTab('partage_frais')}
+                  onReport={(target) => setReportTarget(target)}
+                  onBlockUser={handleBlockUser}
                   onViewImage={(item) => setViewingImage(item)}
                   onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
                 />
@@ -3127,6 +3249,8 @@ export default function App() {
                   onAddReaction={handleAddReaction}
                   onEditMessage={handleEditMessage}
                   onDeleteMessage={handleDeleteMessage}
+                  onReport={(target) => setReportTarget(target)}
+                  onBlockUser={handleBlockUser}
                   onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
                   onStartCall={handleStartCall}
                   activeCall={activeCallSession}
@@ -3245,6 +3369,8 @@ export default function App() {
           themePreference: 'light',
         }}
         availableUsers={savedSessions}
+        blockedUsers={blockedUsers}
+        onUnblockUser={handleUnblockUser}
         onSaveProfile={handleSaveProfile}
         onLogout={handleLogout}
         onSwitchUser={handleSwitchUser}
@@ -3466,10 +3592,14 @@ export default function App() {
           group={activeGroup}
           currentUser={currentUser}
           onRemoveMember={(memberId) => handleRemoveGroupMember(activeGroupId, memberId)}
-          onInviteMore={() => {
+          onOpenAddMember={() => {
             setIsMembersListOpen(false);
             setIsAddGroupMemberOpen(true);
           }}
+          onReport={(target) => setReportTarget(target)}
+          blockedUserIds={blockedUserIds}
+          onBlockUser={handleBlockUser}
+          onUnblockUser={handleUnblockUser}
           onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
         />
       )}
@@ -3479,8 +3609,23 @@ export default function App() {
         item={viewingImage}
         onClose={() => setViewingImage(null)}
         onDeleteImage={handleDeleteGalleryItem}
+        onReport={(target) => setReportTarget(target)}
         currentUser={currentUser || undefined}
         members={activeGroup.members}
+      />
+
+      {/* Guide d'utilisation (?) */}
+      <HelpGuideModal
+        isOpen={isHelpGuideOpen}
+        onClose={() => setIsHelpGuideOpen(false)}
+      />
+
+      {/* Modale de Signalement & Blocage */}
+      <ReportModal
+        target={reportTarget}
+        currentUser={currentUser}
+        onClose={() => setReportTarget(null)}
+        onBlockUser={handleBlockUser}
       />
 
       {/* Avatar Viewer Lightbox Modal */}

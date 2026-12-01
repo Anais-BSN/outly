@@ -27,6 +27,8 @@ import {
   Loader2,
   Sparkles,
   FileText,
+  Flag,
+  Ban,
 } from 'lucide-react';
 import {
   EventItem,
@@ -47,6 +49,7 @@ import {
 import { exportToGoogleCalendar, downloadIcsFile } from '../utils/calendarExport';
 import { compressImage } from '../utils/imageCompressor';
 import { EventGuestInviteBox } from './EventGuestInviteBox';
+import { ReportTarget } from './modals/ReportModal';
 
 type DashboardModule = 'participants' | 'organisation' | 'covoiturage' | 'playlist' | 'photos';
 
@@ -81,6 +84,8 @@ interface EventDetailViewProps {
   onUploadEventPhoto?: (imageUrl: string, eventId: string, caption?: string) => Promise<void> | void;
   onOpenGalleryFiltered?: (eventId: string) => void;
   onOpenExpensesTab?: () => void;
+  onReport?: (target: ReportTarget) => void;
+  onBlockUser?: (userId: string, userName: string) => void;
   onViewImage?: (item: GalleryItem) => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
@@ -139,6 +144,8 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   onUploadEventPhoto,
   onOpenGalleryFiltered,
   onOpenExpensesTab,
+  onReport,
+  onBlockUser,
   onViewImage,
   onViewAvatar,
 }) => {
@@ -408,6 +415,26 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             >
               <Edit className="w-3.5 h-3.5" />
               <span>Modifier</span>
+            </button>
+          )}
+
+          {onReport && event.organizerId !== currentUser.id && (
+            <button
+              type="button"
+              onClick={() =>
+                onReport({
+                  targetType: 'event',
+                  targetId: event.id,
+                  targetUserId: event.organizerId,
+                  targetUserName: event.organizerName,
+                  targetLabel: event.title,
+                  groupId: event.groupId,
+                })
+              }
+              title="Signaler cet événement"
+              className="p-2 rounded-full bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3] dark:border-zinc-700 text-[#6D2932] dark:text-amber-200 hover:bg-[#E8D8C4] dark:hover:bg-zinc-700 transition-colors cursor-pointer"
+            >
+              <Flag className="w-4 h-4" />
             </button>
           )}
 
@@ -1053,6 +1080,44 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                             <HelpCircle className="w-3 h-3" />
                             <span>Sans réponse</span>
                           </span>
+                        )}
+
+                        {!isVirt && uid !== currentUser.id && onReport && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onReport({
+                                targetType: 'user',
+                                targetId: uid,
+                                targetUserId: uid,
+                                targetUserName: memberName,
+                                targetLabel: memberName,
+                                groupId: event.groupId,
+                              })
+                            }
+                            title={`Signaler ${memberName}`}
+                            className="p-1 rounded-lg text-[#6D2932]/75 dark:text-amber-200 hover:bg-[#FFF9EB] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                          >
+                            <Flag className="w-3 h-3" />
+                          </button>
+                        )}
+                        {!isVirt && uid !== currentUser.id && onBlockUser && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Bloquer ${memberName} ? Ses messages et contenus seront immédiatement masqués pour vous.`
+                                )
+                              ) {
+                                onBlockUser(uid, memberName);
+                              }
+                            }}
+                            title={`Bloquer ${memberName}`}
+                            className="p-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
+                          >
+                            <Ban className="w-3 h-3" />
+                          </button>
                         )}
                       </div>
                     </div>

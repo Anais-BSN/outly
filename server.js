@@ -389,6 +389,86 @@ var emailService = {
       console.error("Erreur lors de l'envoi de la r\xE9initialisation de mot de passe:", error);
       return { success: false, error: error.message };
     }
+  },
+  /**
+   * Envoi d'un e-mail de vérification de compte à l'inscription
+   */
+  async sendEmailVerification({ toEmail, userName, verifyLink, token }) {
+    const finalVerifyUrl = verifyLink ? buildAbsoluteEmailUrl(verifyLink) : token ? buildAbsoluteEmailUrl(`/verify-email?token=${token}`) : buildAbsoluteEmailUrl("/verify-email");
+    const subject = "Confirmez votre adresse e-mail - Outlys";
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${subject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #FAF8F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF8F5; padding: 40px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 560px; background-color: #FDFBF7; border: 1px solid #EBE3DA; border-radius: 24px; box-shadow: 0 4px 20px rgba(93, 13, 24, 0.05); overflow: hidden; padding: 36px 28px;">
+                <tr>
+                  <td align="center" style="padding-bottom: 24px;">
+                    <h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 30px; font-weight: bold; color: #5D0D18; letter-spacing: 0.5px;">Outlys</h1>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 16px;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: bold; color: #5D0D18;">Bienvenue sur Outlys${userName ? `, ${userName}` : ""} !</h2>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 28px; font-size: 15px; line-height: 1.6; color: #27272A;">
+                    <p style="margin: 0;">Merci d'avoir cr\xE9\xE9 votre compte. Pour finaliser votre inscription et s\xE9curiser votre espace, confirmez votre adresse e-mail en cliquant sur le bouton ci-dessous.</p>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 28px;">
+                    <table role="presentation" border="0" cellpadding="0" cellspacing="0" style="margin: 0 auto; border-collapse: separate;">
+                      <tr>
+                        <td align="center" style="background-color: #5D0D18; border-radius: 50px; padding: 0;">
+                          <a href="${finalVerifyUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 14px 34px; color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 50px; background-color: #5D0D18; letter-spacing: 0.3px;">
+                            Confirmer mon adresse e-mail
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 20px;">
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Ce lien est valable pendant 24 heures. Si vous n'\xEAtes pas \xE0 l'origine de cette inscription, vous pouvez ignorer cet e-mail.</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+    if (!resend) {
+      console.log(`[Resend SIMULATION] Email de v\xE9rification envoy\xE9 \xE0 ${toEmail} (Lien : ${finalVerifyUrl})`);
+      return { success: true, simulated: true, id: `sim-${Date.now()}` };
+    }
+    try {
+      const data = await resend.emails.send({
+        from: "Outlys <invitation@outlys.fr>",
+        to: toEmail,
+        subject,
+        html: htmlContent
+      });
+      return { success: true, data };
+    } catch (error) {
+      console.error("Erreur lors de l'envoi de l'e-mail de v\xE9rification:", error);
+      return { success: false, error: error.message };
+    }
   }
 };
 
@@ -667,9 +747,62 @@ var ensureLot70ASchema = () => {
   }
   return lot70ASchemaPromise;
 };
+var lot70BSchemaPromise = null;
+var ensureLot70BSchema = () => {
+  if (!lot70BSchemaPromise) {
+    lot70BSchemaPromise = (async () => {
+      try {
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT TRUE;`);
+        await query(`UPDATE users SET email_verified = TRUE WHERE email_verified IS NULL;`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token VARCHAR(255);`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_token_expires TIMESTAMP WITH TIME ZONE;`);
+        await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_last_sent_at TIMESTAMP WITH TIME ZONE;`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS reports (
+            id VARCHAR(100) PRIMARY KEY,
+            reporter_id VARCHAR(100) NOT NULL,
+            reporter_name VARCHAR(255) DEFAULT '',
+            target_type VARCHAR(50) NOT NULL,
+            target_id VARCHAR(100) NOT NULL,
+            target_user_id VARCHAR(100),
+            target_label TEXT DEFAULT '',
+            group_id VARCHAR(100),
+            reason VARCHAR(100) NOT NULL,
+            comment TEXT DEFAULT '',
+            status VARCHAR(50) DEFAULT 'pending',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at DESC);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS user_blocks (
+            blocker_id VARCHAR(100) NOT NULL,
+            blocked_id VARCHAR(100) NOT NULL,
+            blocked_name VARCHAR(255) DEFAULT '',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            PRIMARY KEY (blocker_id, blocked_id)
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker_id ON user_blocks(blocker_id);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS daily_visits (
+            visit_date DATE PRIMARY KEY,
+            visit_count INTEGER NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+      } catch (err) {
+        console.error("Lot 70B schema migration warning:", err);
+      }
+    })();
+  }
+  return lot70BSchemaPromise;
+};
 (async () => {
   try {
     await ensureLot70ASchema();
+    await ensureLot70BSchema();
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_hash TEXT;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255) UNIQUE;`);
     await query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS reset_password_token VARCHAR(255);`);
@@ -826,6 +959,7 @@ function validatePasswordRules(pwd) {
 }
 apiRouter.post("/auth/register", async (req, res) => {
   try {
+    await ensureLot70BSchema();
     const { name, firstName, lastName = "", email, handle, password, avatar, birthDate, birth_date, parentalConsent, website, website_hp, honeypot } = req.body;
     if (website || website_hp || honeypot) {
       console.warn("[Anti-Spam] Tentative d\u2019inscription automatis\xE9e bloqu\xE9e via honeypot");
@@ -865,30 +999,161 @@ apiRouter.post("/auth/register", async (req, res) => {
       return res.status(400).json({ error: passwordError });
     }
     const cleanHandle = handle.startsWith("@") ? handle.trim() : `@${handle.trim()}`;
+    const cleanEmail = email.trim().toLowerCase();
     const handleExists = await query(`SELECT id FROM users WHERE handle ILIKE $1`, [cleanHandle]);
     if (handleExists.rows.length > 0) {
       return res.status(400).json({ error: "Ce pseudo est d\xE9j\xE0 utilis\xE9, veuillez en choisir un autre." });
     }
-    const emailExists = await query(`SELECT id FROM users WHERE email ILIKE $1`, [email.trim()]);
+    const emailExists = await query(`SELECT id FROM users WHERE email ILIKE $1`, [cleanEmail]);
     if (emailExists.rows.length > 0) {
       return res.status(400).json({ error: "Un compte avec cet e-mail existe d\xE9j\xE0" });
     }
     const userId = `user-${crypto.randomUUID()}`;
     const userAvatar = avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
+    const verificationToken = crypto.randomBytes(32).toString("hex");
+    const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1e3).toISOString();
     const insertRes = await query(
-      `INSERT INTO users (id, name, email, handle, avatar, shares, theme_preference, password_hash, birth_date, last_active_at)
-       VALUES ($1, $2, $3, $4, $5, 1, 'light', $6, $7, NOW())
-       RETURNING id, name, name as "firstName", '' as "lastName", email, handle, avatar, shares, theme_preference as "themePreference", birth_date as "birthDate"`,
-      [userId, displayName, email, cleanHandle, userAvatar, password, rawBirthDate]
+      `INSERT INTO users (
+         id, name, email, handle, avatar, shares, theme_preference, password_hash, birth_date,
+         email_verified, verification_token, verification_token_expires, verification_last_sent_at, last_active_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 1, 'light', $6, $7, FALSE, $8, $9, NOW(), NOW())
+       RETURNING id, name, name as "firstName", '' as "lastName", email, handle, avatar, shares,
+                 theme_preference as "themePreference", birth_date as "birthDate", email_verified as "emailVerified"`,
+      [userId, displayName, cleanEmail, cleanHandle, userAvatar, password, rawBirthDate, verificationToken, verificationExpires]
     );
-    res.json(insertRes.rows[0]);
+    await emailService.sendEmailVerification({
+      toEmail: cleanEmail,
+      userName: displayName,
+      token: verificationToken
+    });
+    res.json({
+      ...insertRes.rows[0],
+      emailVerified: false,
+      requiresEmailVerification: true,
+      message: "Un e-mail de v\xE9rification vient d\u2019\xEAtre envoy\xE9 \xE0 votre adresse."
+    });
   } catch (err) {
     console.error("Error in POST /auth/register:", err);
     res.status(500).json({ error: err.message });
   }
 });
+apiRouter.get(["/auth/verify-email", "/auth/verify-email/:token"], async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const token = String(req.params.token || req.query.token || "").trim();
+    if (!token) {
+      return res.status(400).json({ error: "Jeton de v\xE9rification manquant." });
+    }
+    const userRes = await query(
+      `SELECT id, name, name as "firstName", '' as "lastName",
+              email, handle, avatar, shares, theme_preference as "themePreference",
+              birth_date as "birthDate", email_verified as "emailVerified",
+              verification_token_expires as "expiresAt"
+       FROM users
+       WHERE verification_token = $1
+       LIMIT 1`,
+      [token]
+    );
+    if (userRes.rows.length === 0) {
+      return res.status(404).json({ error: "Ce lien de v\xE9rification est invalide ou a d\xE9j\xE0 \xE9t\xE9 utilis\xE9." });
+    }
+    const user = userRes.rows[0];
+    if (user.expiresAt && new Date(user.expiresAt).getTime() < Date.now()) {
+      return res.status(410).json({
+        error: "Ce lien de v\xE9rification a expir\xE9. Demandez-en un nouveau ci-dessous.",
+        expired: true,
+        email: user.email
+      });
+    }
+    await query(
+      `UPDATE users
+       SET email_verified = TRUE,
+           verification_token = NULL,
+           verification_token_expires = NULL,
+           last_active_at = NOW()
+       WHERE id = $1`,
+      [user.id]
+    );
+    const { expiresAt, ...profile } = user;
+    res.json({
+      success: true,
+      message: "Votre adresse e-mail est confirm\xE9e ! Votre compte Outlys est maintenant actif.",
+      user: { ...profile, emailVerified: true }
+    });
+  } catch (err) {
+    console.error("Error in GET /auth/verify-email:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/auth/resend-verification", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ error: "Adresse e-mail requise." });
+    }
+    const userRes = await query(
+      `SELECT id, name, email, COALESCE(email_verified, TRUE) as "emailVerified",
+              verification_last_sent_at as "lastSentAt"
+       FROM users
+       WHERE email ILIKE $1 AND COALESCE(is_deleted, false) = false
+       LIMIT 1`,
+      [email]
+    );
+    if (userRes.rows.length === 0) {
+      return res.json({
+        success: true,
+        message: "Si un compte non v\xE9rifi\xE9 existe avec cette adresse, un nouvel e-mail a \xE9t\xE9 envoy\xE9.",
+        cooldownSeconds: 60
+      });
+    }
+    const user = userRes.rows[0];
+    if (user.emailVerified) {
+      return res.json({
+        success: true,
+        alreadyVerified: true,
+        message: "Cette adresse e-mail est d\xE9j\xE0 confirm\xE9e. Vous pouvez vous connecter."
+      });
+    }
+    if (user.lastSentAt) {
+      const elapsedSec = Math.floor((Date.now() - new Date(user.lastSentAt).getTime()) / 1e3);
+      if (elapsedSec < 60) {
+        const retryAfterSeconds = 60 - elapsedSec;
+        return res.status(429).json({
+          error: `Veuillez patienter ${retryAfterSeconds} seconde${retryAfterSeconds > 1 ? "s" : ""} avant de renvoyer l'e-mail.`,
+          retryAfterSeconds
+        });
+      }
+    }
+    const newToken = crypto.randomBytes(32).toString("hex");
+    const newExpires = new Date(Date.now() + 24 * 60 * 60 * 1e3).toISOString();
+    await query(
+      `UPDATE users
+       SET verification_token = $1,
+           verification_token_expires = $2,
+           verification_last_sent_at = NOW()
+       WHERE id = $3`,
+      [newToken, newExpires, user.id]
+    );
+    await emailService.sendEmailVerification({
+      toEmail: user.email,
+      userName: user.name,
+      token: newToken
+    });
+    res.json({
+      success: true,
+      message: "Un nouvel e-mail de v\xE9rification vient d\u2019\xEAtre envoy\xE9.",
+      cooldownSeconds: 60
+    });
+  } catch (err) {
+    console.error("Error in POST /auth/resend-verification:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
 apiRouter.post("/auth/login", async (req, res) => {
   try {
+    await ensureLot70BSchema();
     const { emailOrHandle, password } = req.body;
     if (!emailOrHandle || !emailOrHandle.trim()) {
       return res.status(400).json({ error: "Veuillez saisir votre e-mail ou pseudo" });
@@ -898,9 +1163,10 @@ apiRouter.post("/auth/login", async (req, res) => {
     }
     const result = await query(
       `SELECT id, name, name as "firstName", '' as "lastName",
-              email, handle, avatar, shares, theme_preference as "themePreference", birth_date as "birthDate", password_hash
+              email, handle, avatar, shares, theme_preference as "themePreference",
+              birth_date as "birthDate", COALESCE(email_verified, TRUE) as "emailVerified", password_hash
        FROM users
-       WHERE email ILIKE $1 OR handle ILIKE $1
+       WHERE (email ILIKE $1 OR handle ILIKE $1) AND COALESCE(is_deleted, false) = false
        LIMIT 1`,
       [emailOrHandle.trim()]
     );
@@ -910,6 +1176,13 @@ apiRouter.post("/auth/login", async (req, res) => {
     const user = result.rows[0];
     if (!user.password_hash || user.password_hash !== password.trim()) {
       return res.status(401).json({ error: "Mot de passe incorrect" });
+    }
+    if (user.emailVerified === false) {
+      return res.status(403).json({
+        error: "Veuillez confirmer votre adresse e-mail via le lien re\xE7u avant de vous connecter.",
+        requiresEmailVerification: true,
+        email: user.email
+      });
     }
     await query(`UPDATE users SET last_active_at = NOW() WHERE id = $1`, [user.id]);
     const { password_hash, ...profile } = user;
@@ -5383,43 +5656,199 @@ var getAdminEmailsList = () => {
     return ["contact@outlys.fr", "boisson.ana@gmail.com"];
   }
 };
-apiRouter.get("/admin/stats", async (req, res) => {
+var verifyAdminRequest = async (req, res) => {
+  const userId = (req.headers["x-user-id"] || req.query.userId || req.body?.userId)?.trim();
+  if (!userId || userId === "user-me") {
+    res.status(401).json({ error: "Session non authentifi\xE9e" });
+    return { ok: false };
+  }
+  const userRes = await query(
+    `SELECT email FROM users WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+    [userId]
+  );
+  if (userRes.rows.length === 0) {
+    res.status(401).json({ error: "Compte utilisateur introuvable ou inactif" });
+    return { ok: false };
+  }
+  const userEmail = typeof userRes.rows[0]?.email === "string" ? userRes.rows[0].email.trim().toLowerCase() : "";
+  const allowedAdmins = getAdminEmailsList();
+  if (!userEmail || !Array.isArray(allowedAdmins) || !allowedAdmins.includes(userEmail)) {
+    console.warn(`[AdminSite Security] Tentative d'acc\xE8s non autoris\xE9e par "${userEmail}"`);
+    res.status(403).json({ error: "Acc\xE8s strictement r\xE9serv\xE9 \xE0 l\u2019administrateur." });
+    return { ok: false };
+  }
+  return { ok: true, adminEmail: userEmail };
+};
+apiRouter.post("/reports", async (req, res) => {
   try {
-    const userId = (req.headers["x-user-id"] || req.query.userId)?.trim();
-    if (!userId || userId === "user-me") {
+    await ensureLot70BSchema();
+    const {
+      reporterId,
+      reporterName = "",
+      targetType,
+      targetId,
+      targetUserId = null,
+      targetLabel = "",
+      groupId = null,
+      reason,
+      comment = ""
+    } = req.body;
+    if (!reporterId || reporterId === "user-me") {
       return res.status(401).json({ error: "Session non authentifi\xE9e" });
     }
-    const userRes = await query(
-      `SELECT email FROM users WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+    if (!targetType || !targetId || !reason) {
+      return res.status(400).json({ error: "Informations de signalement incompl\xE8tes." });
+    }
+    let finalReporterName = String(reporterName || "").trim();
+    if (!finalReporterName) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [reporterId]);
+      finalReporterName = uRes.rows[0]?.name || "Utilisateur";
+    }
+    const reportId = `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await query(
+      `INSERT INTO reports (id, reporter_id, reporter_name, target_type, target_id, target_user_id, target_label, group_id, reason, comment, status, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', NOW(), NOW())`,
+      [
+        reportId,
+        reporterId,
+        finalReporterName,
+        String(targetType).trim(),
+        String(targetId).trim(),
+        targetUserId ? String(targetUserId).trim() : null,
+        String(targetLabel || "").trim().slice(0, 300),
+        groupId ? String(groupId).trim() : null,
+        String(reason).trim(),
+        String(comment || "").trim().slice(0, 1e3)
+      ]
+    );
+    res.json({
+      success: true,
+      id: reportId,
+      message: "Merci, votre signalement a bien \xE9t\xE9 transmis \xE0 l\u2019\xE9quipe de mod\xE9ration."
+    });
+  } catch (err) {
+    console.error("Error in POST /reports:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.get("/blocks", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const userId = String(req.query.userId || req.headers["x-user-id"] || "").trim();
+    if (!userId || userId === "user-me") {
+      return res.json([]);
+    }
+    const result = await query(
+      `SELECT blocked_id as "blockedId", blocked_name as "blockedName", created_at as "createdAt"
+       FROM user_blocks
+       WHERE blocker_id = $1
+       ORDER BY created_at DESC`,
       [userId]
     );
-    if (userRes.rows.length === 0) {
-      return res.status(401).json({ error: "Compte utilisateur introuvable ou inactif" });
+    res.json(result.rows);
+  } catch (err) {
+    console.error("Error in GET /blocks:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/blocks", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const { blockerId, blockedId, blockedName = "" } = req.body;
+    if (!blockerId || blockerId === "user-me" || !blockedId) {
+      return res.status(400).json({ error: "Identifiants requis pour bloquer un utilisateur." });
     }
-    const userEmail = typeof userRes.rows[0]?.email === "string" ? userRes.rows[0].email.trim().toLowerCase() : "";
-    const allowedAdmins = getAdminEmailsList();
-    if (!userEmail || !Array.isArray(allowedAdmins) || !allowedAdmins.includes(userEmail)) {
-      console.warn(`[AdminSite Security] Tentative d'acc\xE8s non autoris\xE9e par "${userEmail}" (Admins autoris\xE9s: ${allowedAdmins.join(", ")})`);
-      return res.status(403).json({ error: "Acc\xE8s strictement r\xE9serv\xE9 \xE0 l\u2019administrateur." });
+    if (blockerId === blockedId) {
+      return res.status(400).json({ error: "Vous ne pouvez pas vous bloquer vous-m\xEAme." });
     }
+    let finalBlockedName = String(blockedName || "").trim();
+    if (!finalBlockedName) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [blockedId]);
+      finalBlockedName = uRes.rows[0]?.name || "Utilisateur";
+    }
+    await query(
+      `INSERT INTO user_blocks (blocker_id, blocked_id, blocked_name, created_at)
+       VALUES ($1, $2, $3, NOW())
+       ON CONFLICT (blocker_id, blocked_id) DO UPDATE SET blocked_name = EXCLUDED.blocked_name`,
+      [blockerId, blockedId, finalBlockedName]
+    );
+    res.json({
+      success: true,
+      blockedId,
+      blockedName: finalBlockedName
+    });
+  } catch (err) {
+    console.error("Error in POST /blocks:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.delete("/blocks/:blockedId", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const { blockedId } = req.params;
+    const blockerId = String(req.query.userId || req.headers["x-user-id"] || "").trim();
+    if (!blockerId) {
+      return res.status(401).json({ error: "Session non authentifi\xE9e" });
+    }
+    await query(`DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2`, [blockerId, blockedId]);
+    res.json({ success: true, blockedId });
+  } catch (err) {
+    console.error("Error in DELETE /blocks/:blockedId:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/analytics/visit", async (_req, res) => {
+  try {
+    await ensureLot70BSchema();
+    await query(
+      `INSERT INTO daily_visits (visit_date, visit_count, updated_at)
+       VALUES (CURRENT_DATE, 1, NOW())
+       ON CONFLICT (visit_date)
+       DO UPDATE SET visit_count = daily_visits.visit_count + 1, updated_at = NOW()`
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error("Error in POST /analytics/visit:", err);
+    res.status(200).json({ ok: false });
+  }
+});
+apiRouter.get("/admin/stats", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const userEmail = auth.adminEmail || "contact@outlys.fr";
     const [
       usersCountRes,
+      newUsers30dRes,
       recentActiveRes,
       eventsCountRes,
       groupsCountRes,
       photosCountRes,
       financialVolumeRes,
       messagesCountRes,
-      groupMembersCountRes
+      groupMembersCountRes,
+      visitsRes,
+      pendingReportsRes
     ] = await Promise.all([
       query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false`),
+      query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false AND NOT id LIKE 'user-virt-%' AND created_at >= NOW() - INTERVAL '30 days'`),
       query(`SELECT COUNT(*)::int as count FROM users WHERE COALESCE(is_deleted, false) = false AND (last_active_at >= NOW() - INTERVAL '7 days' OR created_at >= NOW() - INTERVAL '7 days')`),
       query(`SELECT COUNT(*)::int as count FROM events`),
       query(`SELECT COUNT(*)::int as count FROM groups`),
       query(`SELECT COUNT(*)::int as count FROM gallery_items`),
       query(`SELECT COALESCE(SUM(amount), 0)::float as sum FROM expenses`),
       query(`SELECT COUNT(*)::int as count FROM chat_messages`),
-      query(`SELECT COUNT(*)::int as count FROM group_members`)
+      query(`SELECT COUNT(*)::int as count FROM group_members`),
+      query(`
+        SELECT
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date = CURRENT_DATE), 0)::int as today,
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '6 days'), 0)::int as "last7d",
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '29 days'), 0)::int as "last30d",
+          COALESCE(SUM(visit_count) FILTER (WHERE visit_date >= CURRENT_DATE - INTERVAL '364 days'), 0)::int as "last12m"
+        FROM daily_visits
+      `).catch(() => ({ rows: [{ today: 0, last7d: 0, last30d: 0, last12m: 0 }] })),
+      query(`SELECT COUNT(*)::int as count FROM reports WHERE status = 'pending'`).catch(() => ({ rows: [{ count: 0 }] }))
     ]);
     const totalGroups = groupsCountRes.rows[0]?.count || 0;
     const totalMembers = groupMembersCountRes.rows[0]?.count || 0;
@@ -5427,23 +5856,91 @@ apiRouter.get("/admin/stats", async (req, res) => {
     const financialVolume = Math.round((financialVolumeRes.rows[0]?.sum || 0) * 100) / 100;
     const totalMessages = messagesCountRes.rows[0]?.count || 0;
     const recentActiveUsers = recentActiveRes.rows[0]?.count || 0;
+    const visitRow = visitsRes.rows[0] || { today: 0, last7d: 0, last30d: 0, last12m: 0 };
     res.json({
       success: true,
-      adminEmail: userEmail || "contact@outlys.fr",
+      adminEmail: userEmail,
       timestamp: (/* @__PURE__ */ new Date()).toISOString(),
       stats: {
         totalUsers: usersCountRes.rows[0]?.count || 0,
+        newUsers30d: newUsers30dRes.rows[0]?.count || 0,
         recentActiveUsers,
         totalEvents: eventsCountRes.rows[0]?.count || 0,
         activeGroups: totalGroups,
         totalPhotos: photosCountRes.rows[0]?.count || 0,
         financialVolume,
         totalMessages,
-        avgGroupSize
+        avgGroupSize,
+        pendingReportsCount: pendingReportsRes.rows[0]?.count || 0,
+        visits: {
+          today: Number(visitRow.today) || 0,
+          last7d: Number(visitRow.last7d) || 0,
+          last30d: Number(visitRow.last30d) || 0,
+          last12m: Number(visitRow.last12m) || 0
+        }
       }
     });
   } catch (err) {
     console.error("Error in GET /admin/stats:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.get("/admin/reports", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const result = await query(
+      `SELECT id, reporter_id as "reporterId", reporter_name as "reporterName",
+              target_type as "targetType", target_id as "targetId",
+              target_user_id as "targetUserId", target_label as "targetLabel",
+              group_id as "groupId", reason, comment, status,
+              created_at as "createdAt", updated_at as "updatedAt"
+       FROM reports
+       ORDER BY
+         CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC,
+         created_at DESC
+       LIMIT 200`
+    );
+    res.json({
+      success: true,
+      reports: result.rows
+    });
+  } catch (err) {
+    console.error("Error in GET /admin/reports:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.put("/admin/reports/:id", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const { id } = req.params;
+    const { status } = req.body;
+    if (!["pending", "resolved", "ignored"].includes(status)) {
+      return res.status(400).json({ error: "Statut de mod\xE9ration invalide." });
+    }
+    const result = await query(
+      `UPDATE reports
+       SET status = $1, updated_at = NOW()
+       WHERE id = $2
+       RETURNING id, reporter_id as "reporterId", reporter_name as "reporterName",
+                 target_type as "targetType", target_id as "targetId",
+                 target_user_id as "targetUserId", target_label as "targetLabel",
+                 group_id as "groupId", reason, comment, status,
+                 created_at as "createdAt", updated_at as "updatedAt"`,
+      [status, id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: "Signalement introuvable." });
+    }
+    res.json({
+      success: true,
+      report: result.rows[0]
+    });
+  } catch (err) {
+    console.error("Error in PUT /admin/reports/:id:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -5469,7 +5966,7 @@ app.use((_req, res, next) => {
       if (Array.isArray(val)) return val.map(sanitize);
       const clean = {};
       for (const [k, v] of Object.entries(val)) {
-        if (/^(password|password_hash|passwordHash|reset_password_token)$/i.test(k)) {
+        if (/^(password|password_hash|passwordHash|reset_password_token|verification_token|verificationToken)$/i.test(k)) {
           continue;
         }
         clean[k] = sanitize(v);

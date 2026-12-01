@@ -1,12 +1,14 @@
 import React from 'react';
-import { X, Download, Trash2 } from 'lucide-react';
+import { X, Download, Trash2, Flag } from 'lucide-react';
 import { GalleryItem, UserProfile, GroupMember } from '../../types';
 import { formatDateTime } from '../../utils/formatters';
+import { ReportTarget } from './ReportModal';
 
 interface ImageViewerModalProps {
   item: GalleryItem | null;
   onClose: () => void;
   onDeleteImage?: (item: GalleryItem) => void;
+  onReport?: (target: ReportTarget) => void;
   currentUser?: UserProfile;
   members?: GroupMember[];
 }
@@ -15,6 +17,7 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({
   item,
   onClose,
   onDeleteImage,
+  onReport,
   currentUser,
   members = [],
 }) => {
@@ -73,7 +76,29 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0 flex-wrap justify-end">
+            {onReport && currentUser && item.uploaderId !== currentUser.id && (
+              <button
+                type="button"
+                id="image-viewer-report-btn"
+                onClick={() =>
+                  onReport({
+                    targetType: 'photo',
+                    targetId: item.id,
+                    targetUserId: item.uploaderId,
+                    targetUserName: item.uploaderName,
+                    targetLabel: item.caption || `Photo de ${item.uploaderName}`,
+                    groupId: item.groupId,
+                  })
+                }
+                className="px-3 py-2 rounded-xl bg-[#E8D8C4]/80 dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200 text-xs font-bold hover:bg-[#E8D8C4] transition-all flex items-center gap-1.5 cursor-pointer"
+                title="Signaler cette photo"
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>Signaler</span>
+              </button>
+            )}
+
             {canDelete && onDeleteImage && (
               <button
                 id="image-viewer-delete-btn"

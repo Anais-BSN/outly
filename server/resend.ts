@@ -23,6 +23,13 @@ export interface SendResetPasswordParams {
   token?: string;
 }
 
+export interface SendVerificationEmailParams {
+  toEmail: string;
+  userName?: string;
+  verifyLink?: string;
+  token?: string;
+}
+
 export interface SendReminderEmailParams {
   toEmail: string;
   eventTitle: string;
@@ -425,6 +432,92 @@ export const emailService = {
       return { success: true, data };
     } catch (error: any) {
       console.error('Erreur lors de l\'envoi de la réinitialisation de mot de passe:', error);
+      return { success: false, error: error.message };
+    }
+  },
+
+  /**
+   * Envoi d'un e-mail de vérification de compte à l'inscription
+   */
+  async sendEmailVerification({ toEmail, userName, verifyLink, token }: SendVerificationEmailParams) {
+    const finalVerifyUrl = verifyLink
+      ? buildAbsoluteEmailUrl(verifyLink)
+      : (token ? buildAbsoluteEmailUrl(`/verify-email?token=${token}`) : buildAbsoluteEmailUrl('/verify-email'));
+    const subject = 'Confirmez votre adresse e-mail - Outlys';
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${subject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #FAF8F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF8F5; padding: 40px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 560px; background-color: #FDFBF7; border: 1px solid #EBE3DA; border-radius: 24px; box-shadow: 0 4px 20px rgba(93, 13, 24, 0.05); overflow: hidden; padding: 36px 28px;">
+                <tr>
+                  <td align="center" style="padding-bottom: 24px;">
+                    <h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 30px; font-weight: bold; color: #5D0D18; letter-spacing: 0.5px;">Outlys</h1>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 16px;">
+                    <h2 style="margin: 0; font-size: 20px; font-weight: bold; color: #5D0D18;">Bienvenue sur Outlys${userName ? `, ${userName}` : ''} !</h2>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 28px; font-size: 15px; line-height: 1.6; color: #27272A;">
+                    <p style="margin: 0;">Merci d'avoir créé votre compte. Pour finaliser votre inscription et sécuriser votre espace, confirmez votre adresse e-mail en cliquant sur le bouton ci-dessous.</p>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="padding-bottom: 28px;">
+                    <table role="presentation" border="0" cellpadding="0" cellspacing="0" style="margin: 0 auto; border-collapse: separate;">
+                      <tr>
+                        <td align="center" style="background-color: #5D0D18; border-radius: 50px; padding: 0;">
+                          <a href="${finalVerifyUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 14px 34px; color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: bold; text-decoration: none; border-radius: 50px; background-color: #5D0D18; letter-spacing: 0.3px;">
+                            Confirmer mon adresse e-mail
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+
+                <tr>
+                  <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 20px;">
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Ce lien est valable pendant 24 heures. Si vous n'êtes pas à l'origine de cette inscription, vous pouvez ignorer cet e-mail.</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+
+    if (!resend) {
+      console.log(`[Resend SIMULATION] Email de vérification envoyé à ${toEmail} (Lien : ${finalVerifyUrl})`);
+      return { success: true, simulated: true, id: `sim-${Date.now()}` };
+    }
+
+    try {
+      const data = await resend.emails.send({
+        from: 'Outlys <invitation@outlys.fr>',
+        to: toEmail,
+        subject,
+        html: htmlContent,
+      });
+      return { success: true, data };
+    } catch (error: any) {
+      console.error("Erreur lors de l'envoi de l'e-mail de vérification:", error);
       return { success: false, error: error.message };
     }
   },

@@ -21,20 +21,25 @@ import {
   Trash2,
   Eye,
   EyeOff,
-  Pencil
+  Pencil,
+  MessageCircleQuestion,
+  ChevronRight
 } from 'lucide-react';
-import { UserProfile } from '../../types';
+import { UserProfile, BlockedUser } from '../../types';
 import { CARTOON_AVATARS } from '../../constants/avatars';
 import { api } from '../../services/api';
 import { compressImage } from '../../utils/imageCompressor';
 import { syncSystemBarsTheme } from '../../services/nativeService';
 import { LegalModal, LegalDocType } from './LegalModal';
+import { ContactFaqModal } from './ContactFaqModal';
 
 interface ProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: UserProfile;
   availableUsers?: UserProfile[];
+  blockedUsers?: BlockedUser[];
+  onUnblockUser?: (blockedId: string) => void;
   onSaveProfile: (updated: UserProfile) => void;
   onLogout?: () => void;
   onSwitchUser?: (user: UserProfile) => void;
@@ -48,6 +53,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   currentUser,
   availableUsers = [],
+  blockedUsers = [],
+  onUnblockUser,
   onSaveProfile,
   onLogout,
   onSwitchUser,
@@ -72,6 +79,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState<LegalDocType>('mentions');
+  const [contactFaqOpen, setContactFaqOpen] = useState(false);
 
   // Field-specific inline editing states
   const [isEditingName, setIsEditingName] = useState(false);
@@ -860,6 +868,29 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
+          {/* Carte dédiée Contact & Aide (au-dessus de la suppression de compte) */}
+          <button
+            type="button"
+            id="profile-contact-help-btn"
+            onClick={() => setContactFaqOpen(true)}
+            className="w-full p-3.5 rounded-2xl bg-[#E8D8C4]/70 dark:bg-zinc-800/70 border border-[#C7B7A3] dark:border-zinc-700 hover:border-[#6D2932] transition-all flex items-center justify-between gap-3 text-left cursor-pointer group"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#6D2932] text-[#FFF9EB] flex items-center justify-center shrink-0 shadow-2xs">
+                <MessageCircleQuestion className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB] block">
+                  Contact & Aide
+                </span>
+                <span className="text-[11px] text-[#27272A]/75 dark:text-zinc-400 block truncate">
+                  Nous écrire, FAQ et gestion des utilisateurs bloqués
+                </span>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[#6D2932] dark:text-amber-200 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </button>
+
           {/* Zone de Danger : Suppression de Compte */}
           <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/40 space-y-2">
             <div className="flex items-center justify-between">
@@ -920,8 +951,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             )}
           </div>
 
-          {/* Accès discret aux pages légales & conformité RGPD */}
-          <div className="pt-2 pb-1 border-t border-[#C7B7A3]/30 dark:border-zinc-800/80 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-center">
+          {/* Accès discret aux pages À propos, légales & conformité RGPD */}
+          <div className="pt-2 pb-1 border-t border-[#C7B7A3]/30 dark:border-zinc-800/80 flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 text-center">
+            <button
+              type="button"
+              id="profile-legal-about-btn"
+              onClick={() => {
+                setLegalDoc('apropos');
+                setLegalModalOpen(true);
+              }}
+              className="text-[11px] font-medium text-[#A89F91] hover:text-[#6D2932] dark:text-zinc-500 dark:hover:text-amber-200 transition-colors cursor-pointer hover:underline underline-offset-2"
+            >
+              À propos d'Outlys
+            </button>
+            <span className="text-[#C7B7A3]/50 dark:text-zinc-700 text-[10px] select-none">•</span>
             <button
               type="button"
               id="profile-legal-mentions-btn"
@@ -960,6 +1003,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Modale dédiée Contact & FAQ */}
+      <ContactFaqModal
+        isOpen={contactFaqOpen}
+        onClose={() => setContactFaqOpen(false)}
+        blockedUsers={blockedUsers}
+        onUnblockUser={onUnblockUser}
+      />
 
       {/* Modale de lecture dédiée aux informations légales */}
       {Boolean(legalModalOpen) ? (

@@ -11,6 +11,8 @@ export interface UserProfile {
   shares: number; // 1 to 20
   themePreference: 'light' | 'dark';
   birthDate?: string;
+  emailVerified?: boolean;
+  requiresEmailVerification?: boolean;
 }
 
 export interface Friend {
@@ -283,4 +285,30 @@ export interface GroupCallSession {
   startedAt: string;
   participants: CallParticipant[];
   active: boolean;
+}
+
+export type ReportTargetType = 'event' | 'message' | 'photo' | 'user';
+export type ReportReason = 'inappropriate' | 'harassment' | 'spam' | 'fake_profile' | 'other';
+export type ReportStatus = 'pending' | 'resolved' | 'ignored';
+
+export interface ModerationReport {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  targetType: ReportTargetType;
+  targetId: string;
+  targetUserId?: string | null;
+  targetLabel?: string;
+  groupId?: string | null;
+  reason: ReportReason;
+  comment?: string;
+  status: ReportStatus;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface BlockedUser {
+  blockedId: string;
+  blockedName: string;
+  createdAt?: string;
 }

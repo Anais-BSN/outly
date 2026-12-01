@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS users (
     google_id VARCHAR(255) UNIQUE,
     reset_password_token VARCHAR(255),
     reset_password_expires TIMESTAMPTZ,
+    email_verified BOOLEAN DEFAULT TRUE,
+    verification_token VARCHAR(255),
+    verification_token_expires TIMESTAMPTZ,
+    verification_last_sent_at TIMESTAMPTZ,
     is_deleted BOOLEAN DEFAULT FALSE,
     birth_date DATE,
     last_active_at TIMESTAMPTZ DEFAULT NOW(),
@@ -340,3 +344,46 @@ CREATE TABLE IF NOT EXISTS device_push_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_push_tokens_user_id ON device_push_tokens(user_id);
+
+-- ====================================================================
+-- 18. Table: reports (Signalements de modération)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS reports (
+    id VARCHAR(100) PRIMARY KEY,
+    reporter_id VARCHAR(100) NOT NULL,
+    reporter_name VARCHAR(255) DEFAULT '',
+    target_type VARCHAR(50) NOT NULL,
+    target_id VARCHAR(100) NOT NULL,
+    target_user_id VARCHAR(100),
+    target_label TEXT DEFAULT '',
+    group_id VARCHAR(100),
+    reason VARCHAR(100) NOT NULL,
+    comment TEXT DEFAULT '',
+    status VARCHAR(50) DEFAULT 'pending',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at DESC);
+
+-- ====================================================================
+-- 19. Table: user_blocks (Utilisateurs bloqués par utilisateur)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS user_blocks (
+    blocker_id VARCHAR(100) NOT NULL,
+    blocked_id VARCHAR(100) NOT NULL,
+    blocked_name VARCHAR(255) DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    PRIMARY KEY (blocker_id, blocked_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker_id ON user_blocks(blocker_id);
+
+-- ====================================================================
+-- 20. Table: daily_visits (Suivi léger des visites par jour)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS daily_visits (
+    visit_date DATE PRIMARY KEY,
+    visit_count INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
