@@ -183,7 +183,7 @@ export const ContactFaqModal: React.FC<ContactFaqModalProps> = ({
                 id="contact-faq-modal-title"
                 className="text-lg font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] truncate"
               >
-                {mode === 'messages' ? 'Messagerie Support' : 'Contact & Aide'}
+                {mode === 'messages' ? 'Messagerie Support' : 'Contact & aide'}
               </h3>
               <p className="text-[11px] text-[#27272A]/70 dark:text-zinc-400 truncate">
                 {mode === 'messages'
@@ -196,7 +196,7 @@ export const ContactFaqModal: React.FC<ContactFaqModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer Contact et Aide"
+            aria-label="Fermer Contact & aide"
             className="p-1.5 rounded-full hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 text-[#27272A] dark:text-zinc-400 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
@@ -329,14 +329,14 @@ export const ContactFaqModal: React.FC<ContactFaqModalProps> = ({
                     Besoin d’un coup de main ?
                   </h4>
                   <p className="text-xs text-[#27272A]/85 dark:text-zinc-300 leading-relaxed">
-                    Envoyez-nous un message directement dans l'application ou écrivez-nous par e-mail à{' '}
+                    Envoyez-nous un message dans l'application ou écrivez-nous par e-mail à{' '}
                     <a
-                      href={`mailto:${OFFICIAL_EMAIL}?subject=Aide%20%26%20Contact%20Outlys`}
+                      href={`mailto:${OFFICIAL_EMAIL}?subject=Contact%20%26%20aide%20Outlys`}
                       className="font-bold text-[#6D2932] dark:text-amber-300 underline underline-offset-2"
                     >
                       {OFFICIAL_EMAIL}
                     </a>{' '}
-                    pour toute question, suggestion ou demande RGPD.
+                    pour toute question ou suggestion.
                   </p>
                 </div>
                 <button

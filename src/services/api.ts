@@ -7,6 +7,8 @@ import {
   EventItem,
   EventCarpool,
   EventPlaylist,
+  EventLink,
+  EventLinkCategory,
   PublicEventSummary,
   ChatMessage,
   Poll,
@@ -538,6 +540,28 @@ export const api = {
     );
   },
 
+  async addEventLink(
+    eventId: string,
+    data: { title: string; category: EventLinkCategory; url: string; addedById?: string; addedByName?: string }
+  ): Promise<{ link: EventLink; links: EventLink[] }> {
+    return request<{ link: EventLink; links: EventLink[] }>(`/events/${eventId}/links`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteEventLink(
+    eventId: string,
+    linkId: string
+  ): Promise<{ success: boolean; links: EventLink[] }> {
+    return request<{ success: boolean; links: EventLink[] }>(
+      `/events/${eventId}/links/${linkId}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  },
+
   async addEventGuest(
     eventId: string,
     data: { name: string; status: 'going' | 'maybe' | 'declined' }
@@ -1009,7 +1033,7 @@ export const api = {
   async deleteAdminReportUser(
     userId: string,
     reportId: string
-  ): Promise<{ success: boolean; report: any; deletedUserId?: string }> {
+  ): Promise<{ success: boolean; report: any; deletedUserId?: string; emailSent?: boolean }> {
     return request(
       `/admin/reports/${encodeURIComponent(reportId)}/delete-user?userId=${encodeURIComponent(userId)}`,
       {

@@ -73,6 +73,7 @@ import {
   UserProfile,
   Group,
   EventItem,
+  EventLinkCategory,
   ChatMessage,
   Poll,
   PollOption,
@@ -774,6 +775,15 @@ export default function App() {
             setEvents((prev) =>
               prev.map((e) =>
                 e.id === event.data.eventId ? { ...e, playlists: event.data.playlists } : e
+              )
+            );
+          }
+          break;
+        case 'event:links_updated':
+          if (event.data?.eventId && Array.isArray(event.data?.links)) {
+            setEvents((prev) =>
+              prev.map((e) =>
+                e.id === event.data.eventId ? { ...e, links: event.data.links } : e
               )
             );
           }
@@ -1530,6 +1540,32 @@ export default function App() {
     if (Array.isArray(res.playlists)) {
       setEvents((prev) =>
         prev.map((e) => (e.id === eventId ? { ...e, playlists: res.playlists } : e))
+      );
+    }
+  };
+
+  const handleAddLink = async (
+    eventId: string,
+    data: { title: string; category: EventLinkCategory; url: string }
+  ) => {
+    if (!currentUser) return;
+    const res = await api.addEventLink(eventId, {
+      ...data,
+      addedById: currentUser.id,
+      addedByName: currentUser.name || currentUser.firstName || 'Membre',
+    });
+    if (Array.isArray(res.links)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, links: res.links } : e))
+      );
+    }
+  };
+
+  const handleDeleteLink = async (eventId: string, linkId: string) => {
+    const res = await api.deleteEventLink(eventId, linkId);
+    if (Array.isArray(res.links)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, links: res.links } : e))
       );
     }
   };
@@ -3264,6 +3300,8 @@ export default function App() {
                   onDeleteCarpool={handleDeleteCarpool}
                   onAddPlaylist={handleAddPlaylist}
                   onDeletePlaylist={handleDeletePlaylist}
+                  onAddLink={handleAddLink}
+                  onDeleteLink={handleDeleteLink}
                   onAddEventGuest={handleAddEventGuest}
                   onEventTokenGenerated={handleEventTokenGenerated}
                   onUploadEventPhoto={(imageUrl, eventId, caption) =>
@@ -3535,6 +3573,11 @@ export default function App() {
           duplicatePlaylistsCount={
             duplicatingEvent && Array.isArray(duplicatingEvent.playlists)
               ? duplicatingEvent.playlists.length
+              : 0
+          }
+          duplicateLinksCount={
+            duplicatingEvent && Array.isArray(duplicatingEvent.links)
+              ? duplicatingEvent.links.length
               : 0
           }
           initialDate={initialEventDate}

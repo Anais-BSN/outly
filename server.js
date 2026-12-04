@@ -523,7 +523,7 @@ var emailService = {
                 </tr>
                 <tr>
                   <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 18px;">
-                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Vous pouvez \xE9galement retrouver ce message dans votre rubrique Profil \u2192 Contact & Aide.</p>
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Vous pouvez \xE9galement retrouver ce message dans votre rubrique Profil \u2192 Contact & aide.</p>
                   </td>
                 </tr>
               </table>
@@ -547,6 +547,83 @@ var emailService = {
       return { success: true, data };
     } catch (error) {
       console.error("Erreur lors de l'envoi de l'avertissement Resend:", error);
+      return { success: false, error: error.message };
+    }
+  },
+  /**
+   * Envoi d'un e-mail automatique lorsqu'un compte est supprimé par la modération
+   */
+  async sendAccountDeletedByModeration({
+    toEmail,
+    userName,
+    userHandle
+  }) {
+    const subject = "Suppression de votre compte Outlys suite \xE0 un signalement";
+    const escapeHtml = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const safeName = userName ? escapeHtml(userName) : "";
+    const safeHandle = userHandle ? escapeHtml(userHandle) : "";
+    const identityLabel = safeName && safeHandle ? `${safeName} (${safeHandle})` : safeName || safeHandle;
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${subject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #FAF8F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF8F5; padding: 40px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 560px; background-color: #FDFBF7; border: 1px solid #EBE3DA; border-radius: 24px; box-shadow: 0 4px 20px rgba(93, 13, 24, 0.05); overflow: hidden; padding: 36px 28px;">
+                <tr>
+                  <td align="center" style="padding-bottom: 20px;">
+                    <h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 30px; font-weight: bold; color: #5D0D18;">Outlys</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 16px;">
+                    <h2 style="margin: 0; font-size: 19px; font-weight: bold; color: #5D0D18;">Suppression de votre compte Outlys</h2>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 22px; font-size: 15px; line-height: 1.6; color: #27272A;">
+                    <p style="margin: 0 0 14px 0;">Bonjour${identityLabel ? ` <strong>${identityLabel}</strong>` : ""},</p>
+                    <div style="padding: 16px; background-color: #FFF9EB; border: 1px solid #C7B7A3; border-radius: 16px; color: #27272A; font-size: 14px; line-height: 1.65;">
+                      Nous vous informons que votre compte Outlys a \xE9t\xE9 d\xE9finitivement supprim\xE9 suite \xE0 un signalement pour non-respect des r\xE8gles d'utilisation de la plateforme.
+                    </div>
+                    <p style="margin: 16px 0 0 0; font-size: 14px; color: #27272A;">
+                      Si vous pensez qu'il s'agit d'une erreur ou si vous avez la moindre question, vous pouvez nous \xE9crire directement \xE0
+                      <a href="mailto:boisson.ana@gmail.com" style="color: #5D0D18; font-weight: bold; text-decoration: underline;">boisson.ana@gmail.com</a>.
+                    </p>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 18px;">
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Cet e-mail a \xE9t\xE9 envoy\xE9 automatiquement par l'\xE9quipe de mod\xE9ration Outlys.</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+    if (!resend) {
+      console.log(`[Resend SIMULATION] Notification de suppression de compte envoy\xE9e \xE0 ${toEmail}`);
+      return { success: true, simulated: true, id: `sim-${Date.now()}` };
+    }
+    try {
+      const data = await resend.emails.send({
+        from: "Outlys <invitation@outlys.fr>",
+        to: toEmail,
+        subject,
+        html: htmlContent
+      });
+      return { success: true, data };
+    } catch (error) {
+      console.error("Erreur lors de l'envoi de l'e-mail de suppression de compte Resend:", error);
       return { success: false, error: error.message };
     }
   }
@@ -820,6 +897,20 @@ var ensureLot70ASchema = () => {
           );
         `);
         await query(`CREATE INDEX IF NOT EXISTS idx_event_playlists_event_id ON event_playlists(event_id);`);
+        await query(`
+          CREATE TABLE IF NOT EXISTS event_links (
+            id VARCHAR(100) PRIMARY KEY,
+            event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+            group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+            title VARCHAR(255) NOT NULL,
+            category VARCHAR(50) DEFAULT 'autre',
+            url TEXT NOT NULL,
+            added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+            added_by_name VARCHAR(255) DEFAULT '',
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+          );
+        `);
+        await query(`CREATE INDEX IF NOT EXISTS idx_event_links_event_id ON event_links(event_id);`);
       } catch (err) {
         console.error("Lot 70A schema migration warning:", err);
       }
@@ -2942,9 +3033,10 @@ apiRouter.get("/events", async (req, res) => {
     let rsvpRes = { rows: [] };
     let carpoolsRes = { rows: [] };
     let playlistsRes = { rows: [] };
+    let linksRes = { rows: [] };
     if (eventsRes.rows.length > 0) {
       const eventIds = eventsRes.rows.map((ev) => ev.id);
-      const [rRes, cRes, pRes] = await Promise.all([
+      const [rRes, cRes, pRes, lRes] = await Promise.all([
         query(
           `SELECT event_id as "eventId", user_id as "userId", status FROM event_rsvps WHERE event_id = ANY($1)`,
           [eventIds]
@@ -2967,11 +3059,20 @@ apiRouter.get("/events", async (req, res) => {
            WHERE event_id = ANY($1)
            ORDER BY created_at ASC`,
           [eventIds]
+        ).catch(() => ({ rows: [] })),
+        query(
+          `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
+                  added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+           FROM event_links
+           WHERE event_id = ANY($1)
+           ORDER BY created_at ASC`,
+          [eventIds]
         ).catch(() => ({ rows: [] }))
       ]);
       rsvpRes = rRes;
       carpoolsRes = cRes;
       playlistsRes = pRes;
+      linksRes = lRes;
     }
     const rsvpByEvent = {};
     for (const r of rsvpRes.rows) {
@@ -2996,6 +3097,15 @@ apiRouter.get("/events", async (req, res) => {
         createdAt: toIsoDateString(p.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
       });
     }
+    const linksByEvent = {};
+    for (const l of linksRes.rows) {
+      if (!linksByEvent[l.eventId]) linksByEvent[l.eventId] = [];
+      linksByEvent[l.eventId].push({
+        ...l,
+        category: l.category || "autre",
+        createdAt: toIsoDateString(l.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      });
+    }
     const fullEvents = eventsRes.rows.map((ev) => ({
       ...ev,
       startDateTime: toIsoDateString(ev.startDateTime) || "",
@@ -3003,7 +3113,8 @@ apiRouter.get("/events", async (req, res) => {
       publicRsvpToken: ev.publicRsvpToken || void 0,
       rsvp: rsvpByEvent[ev.id] || {},
       carpools: carpoolsByEvent[ev.id] || [],
-      playlists: playlistsByEvent[ev.id] || []
+      playlists: playlistsByEvent[ev.id] || [],
+      links: linksByEvent[ev.id] || []
     }));
     res.json(fullEvents);
   } catch (err) {
@@ -3072,6 +3183,7 @@ apiRouter.post("/events", async (req, res) => {
     }
     const copiedTasks = [];
     const copiedPlaylists = [];
+    const copiedLinks = [];
     if (duplicateFromEventId && typeof duplicateFromEventId === "string") {
       const sourceTasksRes = await query(
         `SELECT title, quantity, category FROM logistics_tasks WHERE event_id = $1 ORDER BY created_at ASC`,
@@ -3130,6 +3242,30 @@ apiRouter.post("/events", async (req, res) => {
           createdAt: (/* @__PURE__ */ new Date()).toISOString()
         });
       }
+      const sourceLinksRes = await query(
+        `SELECT title, category, url, added_by_name FROM event_links WHERE event_id = $1 ORDER BY created_at ASC`,
+        [duplicateFromEventId]
+      ).catch(() => ({ rows: [] }));
+      for (let i = 0; i < sourceLinksRes.rows.length; i++) {
+        const srcLink = sourceLinksRes.rows[i];
+        const newLinkId = `lnk-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+        await query(
+          `INSERT INTO event_links (id, event_id, group_id, title, category, url, added_by_id, added_by_name, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+          [newLinkId, eventId, groupId, srcLink.title, srcLink.category || "autre", srcLink.url, organizerId, srcLink.added_by_name || ""]
+        );
+        copiedLinks.push({
+          id: newLinkId,
+          eventId,
+          groupId,
+          title: srcLink.title,
+          category: srcLink.category || "autre",
+          url: srcLink.url,
+          addedById: organizerId,
+          addedByName: srcLink.added_by_name || "",
+          createdAt: (/* @__PURE__ */ new Date()).toISOString()
+        });
+      }
     }
     const userRes = await query(`SELECT name, avatar FROM users WHERE id = $1`, [organizerId]);
     const org = userRes.rows[0] || { name: "Organisateur", avatar: "" };
@@ -3151,6 +3287,7 @@ apiRouter.post("/events", async (req, res) => {
       rsvp: initialRsvp,
       carpools: [],
       playlists: copiedPlaylists,
+      links: copiedLinks,
       copiedTasks
     };
     realtimeBroadcaster.broadcast({
@@ -3210,7 +3347,7 @@ apiRouter.put("/events/:id", async (req, res) => {
       return res.status(404).json({ error: "Event not found" });
     }
     const ev = result.rows[0];
-    const [userRes, rsvpRes, carpoolsRes, playlistsRes] = await Promise.all([
+    const [userRes, rsvpRes, carpoolsRes, playlistsRes, linksRes] = await Promise.all([
       query(`SELECT name, avatar FROM users WHERE id = $1`, [ev.organizer_id]),
       query(`SELECT user_id as "userId", status FROM event_rsvps WHERE event_id = $1`, [id]),
       query(
@@ -3226,6 +3363,12 @@ apiRouter.put("/events/:id", async (req, res) => {
         `SELECT id, event_id as "eventId", group_id as "groupId", title, url, platform,
                 added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
          FROM event_playlists WHERE event_id = $1 ORDER BY created_at ASC`,
+        [id]
+      ).catch(() => ({ rows: [] })),
+      query(
+        `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
+                added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+         FROM event_links WHERE event_id = $1 ORDER BY created_at ASC`,
         [id]
       ).catch(() => ({ rows: [] }))
     ]);
@@ -3259,6 +3402,11 @@ apiRouter.put("/events/:id", async (req, res) => {
       playlists: playlistsRes.rows.map((p) => ({
         ...p,
         createdAt: toIsoDateString(p.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+      })),
+      links: linksRes.rows.map((l) => ({
+        ...l,
+        category: l.category || "autre",
+        createdAt: toIsoDateString(l.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
       }))
     };
     realtimeBroadcaster.broadcast({
@@ -3542,6 +3690,87 @@ apiRouter.delete("/events/:id/playlists/:playlistId", async (req, res) => {
     res.json({ success: true, playlists });
   } catch (err) {
     console.error("Error in DELETE /events/:id/playlists/:playlistId:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+var fetchEventLinks = async (eventId) => {
+  const res = await query(
+    `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
+            added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
+     FROM event_links
+     WHERE event_id = $1
+     ORDER BY created_at ASC`,
+    [eventId]
+  );
+  return res.rows.map((l) => ({
+    ...l,
+    category: l.category || "autre",
+    createdAt: toIsoDateString(l.createdAt) || (/* @__PURE__ */ new Date()).toISOString()
+  }));
+};
+apiRouter.post("/events/:id/links", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId } = req.params;
+    const { title, category = "autre", url, addedById, addedByName } = req.body;
+    const cleanTitle = String(title || "").trim();
+    let cleanUrl = String(url || "").trim();
+    if (!cleanTitle || !cleanUrl) {
+      return res.status(400).json({ error: "Le titre et le lien sont requis." });
+    }
+    if (!/^https?:\/\//i.test(cleanUrl)) {
+      cleanUrl = `https://${cleanUrl}`;
+    }
+    const allowedCategories = ["logement", "restaurant", "billet", "itineraire", "autre"];
+    const rawCat = String(category || "autre").trim().toLowerCase();
+    const cleanCategory = allowedCategories.includes(rawCat) ? rawCat : "autre";
+    const evRes = await query(`SELECT group_id as "groupId" FROM events WHERE id = $1`, [eventId]);
+    if (evRes.rows.length === 0) {
+      return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
+    }
+    const groupId = evRes.rows[0].groupId;
+    let finalAddedByName = String(addedByName || "").trim();
+    if (!finalAddedByName && addedById) {
+      const uRes = await query(`SELECT name FROM users WHERE id = $1`, [addedById]);
+      finalAddedByName = uRes.rows[0]?.name || "Membre";
+    }
+    const linkId = `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await query(
+      `INSERT INTO event_links (id, event_id, group_id, title, category, url, added_by_id, added_by_name, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
+      [linkId, eventId, groupId, cleanTitle, cleanCategory, cleanUrl, addedById || null, finalAddedByName]
+    );
+    const links = await fetchEventLinks(eventId);
+    const link = links.find((l) => l.id === linkId);
+    realtimeBroadcaster.broadcast({
+      type: "event:links_updated",
+      groupId,
+      data: { eventId, groupId, links }
+    });
+    res.json({ link, links });
+  } catch (err) {
+    console.error("Error in POST /events/:id/links:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.delete("/events/:id/links/:linkId", async (req, res) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId, linkId } = req.params;
+    const existing = await query(`SELECT group_id as "groupId" FROM event_links WHERE id = $1`, [linkId]);
+    const groupId = existing.rows[0]?.groupId;
+    await query(`DELETE FROM event_links WHERE id = $1 AND event_id = $2`, [linkId, eventId]);
+    const links = await fetchEventLinks(eventId);
+    if (groupId) {
+      realtimeBroadcaster.broadcast({
+        type: "event:links_updated",
+        groupId,
+        data: { eventId, groupId, links }
+      });
+    }
+    res.json({ success: true, links });
+  } catch (err) {
+    console.error("Error in DELETE /events/:id/links/:linkId:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -6219,7 +6448,7 @@ apiRouter.post("/admin/reports/:id/delete-user", async (req, res) => {
     if (!targetUserId || targetUserId.startsWith("user-virt-")) {
       return res.status(400).json({ error: "Impossible d'identifier un compte membre \xE0 supprimer pour ce signalement." });
     }
-    const userRes = await query(`SELECT id, email FROM users WHERE id = $1 LIMIT 1`, [targetUserId]);
+    const userRes = await query(`SELECT id, name, handle, email FROM users WHERE id = $1 LIMIT 1`, [targetUserId]);
     if (userRes.rows.length === 0) {
       await query(
         `UPDATE reports
@@ -6228,8 +6457,10 @@ apiRouter.post("/admin/reports/:id/delete-user", async (req, res) => {
         [id]
       );
       const updatedReport2 = await fetchFormattedAdminReportById(id);
-      return res.json({ success: true, report: updatedReport2, deletedUserId: targetUserId });
+      return res.json({ success: true, report: updatedReport2, deletedUserId: targetUserId, emailSent: false });
     }
+    const targetName = String(userRes.rows[0]?.name || "").trim();
+    const targetHandle = String(userRes.rows[0]?.handle || "").trim();
     const targetEmail = String(userRes.rows[0]?.email || "").trim().toLowerCase();
     const allowedAdmins = getAdminEmailsList();
     if (targetEmail && allowedAdmins.includes(targetEmail)) {
@@ -6257,6 +6488,20 @@ apiRouter.post("/admin/reports/:id/delete-user", async (req, res) => {
       userId: targetUserId,
       data: { userId: targetUserId }
     });
+    let emailSent = false;
+    if (targetEmail && targetEmail.includes("@") && !targetEmail.endsWith("@outlys.fr") && !targetEmail.endsWith("@outly.app")) {
+      try {
+        const mailRes = await emailService.sendAccountDeletedByModeration({
+          toEmail: targetEmail,
+          userName: targetName || void 0,
+          userHandle: targetHandle || void 0
+        });
+        emailSent = Boolean(mailRes?.success);
+      } catch (mailErr) {
+        console.error("Erreur non bloquante lors de l'envoi de l'e-mail de suppression:", mailErr);
+        emailSent = false;
+      }
+    }
     await query(
       `UPDATE reports
        SET status = 'resolved',
@@ -6271,7 +6516,8 @@ apiRouter.post("/admin/reports/:id/delete-user", async (req, res) => {
     res.json({
       success: true,
       report: updatedReport,
-      deletedUserId: targetUserId
+      deletedUserId: targetUserId,
+      emailSent
     });
   } catch (err) {
     console.error("Error in POST /admin/reports/:id/delete-user:", err);

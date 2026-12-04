@@ -879,7 +879,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
-          {/* Carte dédiée Contact & Aide (au-dessus de la suppression de compte) */}
+          {/* Carte dédiée Contact & aide (au-dessus de la suppression de compte) */}
           <button
             type="button"
             id="profile-contact-help-btn"
@@ -892,10 +892,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
               <div className="min-w-0">
                 <span className="text-xs font-bold text-[#6D2932] dark:text-[#FFF9EB] block">
-                  Contact & Aide
+                  Contact & aide
                 </span>
                 <span className="text-[11px] text-[#27272A]/75 dark:text-zinc-400 block truncate">
-                  Nous écrire, FAQ et gestion des utilisateurs bloqués
+                  Nous écrire et consulter la FAQ
                 </span>
               </div>
             </div>

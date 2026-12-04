@@ -186,6 +186,23 @@ CREATE TABLE IF NOT EXISTS event_playlists (
 CREATE INDEX IF NOT EXISTS idx_event_playlists_event_id ON event_playlists(event_id);
 
 -- ====================================================================
+-- 8d. Table: event_links (Réservations & liens utiles liés aux événements)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS event_links (
+    id VARCHAR(100) PRIMARY KEY,
+    event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    category VARCHAR(50) DEFAULT 'autre',
+    url TEXT NOT NULL,
+    added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+    added_by_name VARCHAR(255) DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_links_event_id ON event_links(event_id);
+
+-- ====================================================================
 -- 9. Table: event_rsvps (Réponses de présence aux événements)
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS event_rsvps (

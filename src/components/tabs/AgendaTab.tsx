@@ -26,7 +26,7 @@ import {
   Copy,
   Flag
 } from 'lucide-react';
-import { EventItem, UserProfile, GroupMember, LogisticsTask, GalleryItem, Expense } from '../../types';
+import { EventItem, EventLinkCategory, UserProfile, GroupMember, LogisticsTask, GalleryItem, Expense } from '../../types';
 import { formatEventCardDate, formatEventCountdown, getLocalDateString } from '../../utils/formatters';
 import { exportToGoogleCalendar, downloadIcsFile } from '../../utils/calendarExport';
 import { EventHistoryModal } from '../modals/EventHistoryModal';
@@ -67,6 +67,8 @@ interface AgendaTabProps {
   onDeleteCarpool?: (eventId: string, carpoolId: string) => Promise<void>;
   onAddPlaylist?: (eventId: string, data: { title: string; url: string }) => Promise<void>;
   onDeletePlaylist?: (eventId: string, playlistId: string) => Promise<void>;
+  onAddLink?: (eventId: string, data: { title: string; category: EventLinkCategory; url: string }) => Promise<void>;
+  onDeleteLink?: (eventId: string, linkId: string) => Promise<void>;
   onAddEventGuest?: (eventId: string, name: string, status: 'going' | 'maybe') => Promise<void>;
   onEventTokenGenerated?: (eventId: string, token: string) => void;
   onUploadEventPhoto?: (imageUrl: string, eventId: string, caption?: string) => Promise<void> | void;
@@ -103,6 +105,8 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
   onDeleteCarpool,
   onAddPlaylist,
   onDeletePlaylist,
+  onAddLink,
+  onDeleteLink,
   onAddEventGuest,
   onEventTokenGenerated,
   onUploadEventPhoto,
@@ -329,6 +333,8 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
         onDeleteCarpool={onDeleteCarpool}
         onAddPlaylist={onAddPlaylist}
         onDeletePlaylist={onDeletePlaylist}
+        onAddLink={onAddLink}
+        onDeleteLink={onDeleteLink}
         onAddEventGuest={onAddEventGuest}
         onEventTokenGenerated={onEventTokenGenerated}
         onUploadEventPhoto={onUploadEventPhoto}

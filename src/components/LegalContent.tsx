@@ -83,7 +83,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
               Une idée, une question ou un retour ?
             </p>
             <p className="text-xs text-[#27272A]/75 dark:text-zinc-400">
-              Écrivez-nous directement à boisson.ana@gmail.com ou depuis la rubrique Contact & Aide de l'application.
+              Écrivez-nous directement à boisson.ana@gmail.com ou depuis la rubrique Contact & aide de l'application.
             </p>
           </div>
           <a

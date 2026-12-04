@@ -350,8 +350,8 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
       setWarningReport(null);
       setModerationBanner(
         res?.emailSent
-          ? "Avertissement envoyé (notification cloche, Contact & Aide et e-mail) — signalement marqué comme traité."
-          : "Avertissement envoyé (notification cloche et Contact & Aide) — signalement marqué comme traité."
+          ? "Avertissement envoyé (notification cloche, Contact & aide et e-mail) — signalement marqué comme traité."
+          : "Avertissement envoyé (notification cloche et Contact & aide) — signalement marqué comme traité."
       );
       loadSupportConversations();
     } catch (err: any) {
@@ -371,7 +371,11 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
         setReports((prev) => prev.map((r) => (r.id === deletingReport.id ? res.report : r)));
       }
       setDeletingReport(null);
-      setModerationBanner('Compte supprimé définitivement — signalement marqué comme traité.');
+      setModerationBanner(
+        res?.emailSent
+          ? 'Compte supprimé et e-mail de notification envoyé — signalement marqué comme traité.'
+          : 'Compte supprimé définitivement — signalement marqué comme traité.'
+      );
       fetchStats();
     } catch (err: any) {
       setDeleteError(err?.message || 'Impossible de supprimer ce compte.');
@@ -871,7 +875,7 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] text-[#27272A]/70 dark:text-zinc-400">
-                  Consultez les messages envoyés depuis Contact & Aide et répondez directement aux utilisateurs
+                  Consultez les messages envoyés depuis Contact & aide et répondez directement aux utilisateurs
                 </p>
               </div>
             </div>
@@ -884,7 +888,7 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
                 Aucun message reçu pour le moment
               </p>
               <p className="text-xs text-[#27272A]/65 dark:text-zinc-400">
-                Les demandes envoyées depuis Profil → Contact & Aide apparaîtront ici en temps réel.
+                Les demandes envoyées depuis Profil → Contact & aide apparaîtront ici en temps réel.
               </p>
             </div>
           ) : (
@@ -1486,7 +1490,7 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
                   className="w-full px-3 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-[#C7B7A3] dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB] focus:outline-none focus:ring-2 focus:ring-[#6D2932]"
                 />
                 <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400">
-                  L'avertissement sera envoyé dans sa cloche de notifications, visible dans son espace Contact & Aide, et transmis par e-mail. Le signalement passera automatiquement en « Traité ».
+                  L'avertissement sera envoyé dans sa cloche de notifications, visible dans son espace Contact & aide, et transmis par e-mail. Le signalement passera automatiquement en « Traité ».
                 </p>
               </div>
 
