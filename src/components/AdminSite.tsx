@@ -24,6 +24,10 @@ import {
   Send,
   Loader2,
   Mail,
+  ShieldAlert,
+  UserX,
+  X,
+  ChevronRight,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -32,6 +36,7 @@ import {
   ReportReason,
   ReportTargetType,
   SupportConversation,
+  SupportMessage,
 } from '../types';
 import { api } from '../services/api';
 import { realtimeService } from '../services/realtime';
@@ -93,6 +98,33 @@ const STATUS_META: Record<ReportStatus, { label: string; className: string }> = 
   },
 };
 
+const WARNING_TEMPLATES: Array<{ id: string; title: string; subtitle: string; body: string }> = [
+  {
+    id: 'harassment',
+    title: 'Propos irrespectueux / Harcèlement',
+    subtitle: 'Rappel ferme des règles de respect et risque de suppression en cas de récidive',
+    body: "Bonjour,\n\nNous avons reçu un signalement concernant des propos irrespectueux ou assimilables à du harcèlement sur Outlys. Nous vous rappelons fermement nos règles de respect entre membres. En cas de récidive, votre compte pourra être définitivement supprimé.\n\nL'équipe de modération Outlys",
+  },
+  {
+    id: 'inappropriate',
+    title: 'Contenu inapproprié',
+    subtitle: 'Avertissement suite à un contenu ou une photo non conforme aux règles',
+    body: "Bonjour,\n\nUn contenu ou une photo que vous avez partagé(e) sur Outlys a été signalé(e) comme non conforme aux règles de notre communauté. Merci de veiller à ne publier que des contenus respectueux et adaptés à tous.\n\nL'équipe de modération Outlys",
+  },
+  {
+    id: 'spam',
+    title: 'Spam / Comportement abusif',
+    subtitle: "Demande d'arrêter les envois répétés ou non sollicités",
+    body: "Bonjour,\n\nVotre compte a fait l'objet d'un signalement pour des envois répétés ou des messages non sollicités (spam). Nous vous demandons de cesser immédiatement ce comportement afin d'éviter la suppression de votre compte.\n\nL'équipe de modération Outlys",
+  },
+  {
+    id: 'general',
+    title: 'Rappel général des règles',
+    subtitle: 'Premier avertissement bienveillant avant sanction',
+    body: "Bonjour,\n\nSuite à un signalement récent, nous souhaitons vous adresser un premier rappel bienveillant des règles de bonne conduite sur Outlys. Merci de contribuer à garder vos groupes conviviaux et respectueux pour tous.\n\nL'équipe de modération Outlys",
+  },
+];
+
 export const AdminSite: React.FC<AdminSiteProps> = ({
   currentUser,
   onGoHome,
@@ -103,10 +135,24 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
   const [updatingReportId, setUpdatingReportId] = useState<string | null>(null);
   const [supportConversations, setSupportConversations] = useState<SupportConversation[]>([]);
   const [selectedSupportUserId, setSelectedSupportUserId] = useState<string | null>(null);
+  const [mobileSupportChatOpen, setMobileSupportChatOpen] = useState<boolean>(false);
   const [supportReplyDraft, setSupportReplyDraft] = useState<string>('');
   const [sendingSupportReply, setSendingSupportReply] = useState<boolean>(false);
   const [supportNotice, setSupportNotice] = useState<string | null>(null);
   const supportMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mobileSupportMessagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  // Modales d'actions de modération (Avertissement & Suppression de compte)
+  const [warningReport, setWarningReport] = useState<ModerationReport | null>(null);
+  const [selectedWarningTemplateId, setSelectedWarningTemplateId] = useState<string>('general');
+  const [warningDraft, setWarningDraft] = useState<string>(WARNING_TEMPLATES[3].body);
+  const [sendingWarning, setSendingWarning] = useState<boolean>(false);
+  const [warningError, setWarningError] = useState<string | null>(null);
+
+  const [deletingReport, setDeletingReport] = useState<ModerationReport | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState<boolean>(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [moderationBanner, setModerationBanner] = useState<string | null>(null);
   const [adminEmail, setAdminEmail] = useState<string>('');
   const [lastUpdated, setLastUpdated] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
@@ -192,8 +238,44 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
   useEffect(() => {
     if (!currentUser?.id || !isUserAdmin(currentUser)) return;
     const unsubscribe = realtimeService.subscribe((event) => {
-      if (event.type === 'support:message') {
-        loadSupportConversations();
+      if (event.type === 'support:message' && event.data) {
+        const incoming = event.data as SupportMessage;
+        if (!incoming?.userId || !incoming?.id) {
+          loadSupportConversations();
+          return;
+        }
+        setSupportConversations((prev) => {
+          const existing = prev.find((c) => c.userId === incoming.userId);
+          if (existing) {
+            if (existing.messages.some((m) => m.id === incoming.id)) return prev;
+            const isIncomingUserMsg = incoming.senderRole === 'user';
+            const updatedConv: SupportConversation = {
+              ...existing,
+              userName: incoming.userName || existing.userName,
+              userEmail: incoming.userEmail || existing.userEmail,
+              userAvatar: incoming.userAvatar || existing.userAvatar,
+              unreadCount: isIncomingUserMsg ? (existing.unreadCount || 0) + 1 : 0,
+              lastMessage: incoming.content,
+              lastSenderRole: incoming.senderRole,
+              lastMessageAt: incoming.createdAt,
+              messages: [...existing.messages, incoming],
+            };
+            const others = prev.filter((c) => c.userId !== incoming.userId);
+            return [updatedConv, ...others];
+          }
+          const newConv: SupportConversation = {
+            userId: incoming.userId,
+            userName: incoming.userName || 'Utilisateur',
+            userEmail: incoming.userEmail || '',
+            userAvatar: incoming.userAvatar || '',
+            unreadCount: incoming.senderRole === 'user' ? 1 : 0,
+            lastMessage: incoming.content,
+            lastSenderRole: incoming.senderRole,
+            lastMessageAt: incoming.createdAt,
+            messages: [incoming],
+          };
+          return [newConv, ...prev];
+        });
       }
     });
     return () => {
@@ -208,12 +290,14 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
     if (selectedSupportConv) {
       requestAnimationFrame(() => {
         supportMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        mobileSupportMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
       });
     }
-  }, [selectedSupportUserId, selectedSupportConv?.messages?.length]);
+  }, [selectedSupportUserId, selectedSupportConv?.messages?.length, mobileSupportChatOpen]);
 
   const handleSelectSupportConversation = async (conv: SupportConversation) => {
     setSelectedSupportUserId(conv.userId);
+    setMobileSupportChatOpen(true);
     setSupportNotice(null);
     if (conv.unreadCount > 0 && currentUser?.id) {
       setSupportConversations((prev) =>
@@ -234,6 +318,65 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
       } catch (err) {
         console.error('Erreur marquage lu conversation support:', err);
       }
+    }
+  };
+
+  const openWarningModal = (rep: ModerationReport) => {
+    const defaultTplId =
+      rep.reason === 'harassment'
+        ? 'harassment'
+        : rep.reason === 'inappropriate'
+        ? 'inappropriate'
+        : rep.reason === 'spam'
+        ? 'spam'
+        : 'general';
+    const tpl = WARNING_TEMPLATES.find((t) => t.id === defaultTplId) || WARNING_TEMPLATES[3];
+    setSelectedWarningTemplateId(tpl.id);
+    setWarningDraft(tpl.body);
+    setWarningError(null);
+    setWarningReport(rep);
+  };
+
+  const handleConfirmSendWarning = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentUser?.id || !warningReport || !warningDraft.trim() || sendingWarning) return;
+    setSendingWarning(true);
+    setWarningError(null);
+    try {
+      const res = await api.warnAdminReport(currentUser.id, warningReport.id, warningDraft.trim());
+      if (res && res.report) {
+        setReports((prev) => prev.map((r) => (r.id === warningReport.id ? res.report : r)));
+      }
+      setWarningReport(null);
+      setModerationBanner(
+        res?.emailSent
+          ? "Avertissement envoyé (notification cloche, Contact & Aide et e-mail) — signalement marqué comme traité."
+          : "Avertissement envoyé (notification cloche et Contact & Aide) — signalement marqué comme traité."
+      );
+      loadSupportConversations();
+    } catch (err: any) {
+      setWarningError(err?.message || "Impossible d'envoyer l'avertissement.");
+    } finally {
+      setSendingWarning(false);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!currentUser?.id || !deletingReport || deletingAccount) return;
+    setDeletingAccount(true);
+    setDeleteError(null);
+    try {
+      const res = await api.deleteAdminReportUser(currentUser.id, deletingReport.id);
+      if (res && res.report) {
+        setReports((prev) => prev.map((r) => (r.id === deletingReport.id ? res.report : r)));
+      }
+      setDeletingReport(null);
+      setModerationBanner('Compte supprimé définitivement — signalement marqué comme traité.');
+      fetchStats();
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Impossible de supprimer ce compte.');
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -746,8 +889,8 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Liste des conversations */}
-              <div className="lg:col-span-4 space-y-2 max-h-[460px] overflow-y-auto custom-scrollbar pr-1">
+              {/* Liste verticale des conversations (seule vue affichée sur mobile avant clic) */}
+              <div className="lg:col-span-4 space-y-2 max-h-[480px] overflow-y-auto custom-scrollbar pr-0.5">
                 {supportConversations.map((conv) => {
                   const isSelected = conv.userId === selectedSupportUserId;
                   return (
@@ -755,55 +898,72 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
                       key={conv.userId}
                       type="button"
                       onClick={() => handleSelectSupportConversation(conv)}
-                      className={`w-full text-left p-3 rounded-2xl border transition-all cursor-pointer flex items-start gap-2.5 ${
+                      className={`w-full text-left p-3 rounded-2xl border transition-all cursor-pointer flex items-center gap-3 ${
                         isSelected
-                          ? 'bg-[#E8D8C4]/85 dark:bg-zinc-800 border-[#6D2932] dark:border-amber-300/60 shadow-xs'
-                          : 'bg-[#FFF9EB]/80 dark:bg-zinc-900/60 border-[#C7B7A3]/50 dark:border-zinc-800 hover:bg-[#E8D8C4]/45 dark:hover:bg-zinc-800/60'
+                          ? 'bg-[#E8D8C4]/85 dark:bg-zinc-800 lg:border-[#6D2932] lg:dark:border-amber-300/60 border-[#C7B7A3]/60 dark:border-zinc-700 shadow-xs'
+                          : 'bg-[#FFF9EB]/85 dark:bg-zinc-900/60 border-[#C7B7A3]/50 dark:border-zinc-800 hover:bg-[#E8D8C4]/45 dark:hover:bg-zinc-800/60'
                       }`}
                     >
-                      {conv.userAvatar ? (
-                        <img
-                          src={conv.userAvatar}
-                          alt={conv.userName}
-                          className="w-9 h-9 rounded-full object-cover border border-[#C7B7A3] shrink-0"
-                        />
-                      ) : (
-                        <div className="w-9 h-9 rounded-full bg-[#6D2932] text-[#FFF9EB] font-bold text-xs flex items-center justify-center shrink-0">
-                          {(conv.userName || 'U').slice(0, 1).toUpperCase()}
-                        </div>
-                      )}
+                      <div className="relative shrink-0">
+                        {conv.userAvatar ? (
+                          <img
+                            src={conv.userAvatar}
+                            alt={conv.userName}
+                            className="w-11 h-11 rounded-full object-cover border border-[#C7B7A3]"
+                          />
+                        ) : (
+                          <div className="w-11 h-11 rounded-full bg-[#6D2932] text-[#FFF9EB] font-bold text-sm flex items-center justify-center">
+                            {(conv.userName || 'U').slice(0, 1).toUpperCase()}
+                          </div>
+                        )}
+                        {conv.unreadCount > 0 && (
+                          <span className="absolute -top-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-[#6D2932] border-2 border-[#FFF9EB] dark:border-zinc-900" />
+                        )}
+                      </div>
 
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] truncate">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-xs sm:text-sm truncate ${
+                              conv.unreadCount > 0
+                                ? 'font-extrabold text-[#6D2932] dark:text-[#FFF9EB]'
+                                : 'font-bold text-[#27272A] dark:text-[#FFF9EB]'
+                            }`}
+                          >
                             {conv.userName || 'Utilisateur'}
                           </span>
-                          {conv.unreadCount > 0 && (
-                            <span className="px-1.5 py-0.2 rounded-full bg-[#6D2932] text-[#FFF9EB] text-[10px] font-extrabold shrink-0">
-                              {conv.unreadCount}
-                            </span>
-                          )}
+                          <span className="text-[10px] text-[#27272A]/55 dark:text-zinc-400 shrink-0">
+                            {formatDateTime(conv.lastMessageAt) || ''}
+                          </span>
                         </div>
-                        {conv.userEmail && (
-                          <p className="text-[10px] text-[#27272A]/60 dark:text-zinc-400 truncate">
-                            {conv.userEmail}
+                        <div className="flex items-center justify-between gap-2 mt-0.5">
+                          <p
+                            className={`text-xs truncate ${
+                              conv.unreadCount > 0
+                                ? 'font-semibold text-[#27272A] dark:text-zinc-100'
+                                : 'text-[#27272A]/75 dark:text-zinc-400'
+                            }`}
+                          >
+                            {conv.lastSenderRole === 'admin' ? 'Vous : ' : ''}
+                            {conv.lastMessage}
                           </p>
-                        )}
-                        <p className="text-[11px] text-[#27272A]/80 dark:text-zinc-300 truncate mt-0.5">
-                          {conv.lastSenderRole === 'admin' ? 'Vous : ' : ''}
-                          {conv.lastMessage}
-                        </p>
-                        <span className="text-[10px] text-[#27272A]/50 dark:text-zinc-500 block mt-0.5">
-                          {formatDateTime(conv.lastMessageAt) || ''}
-                        </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {conv.unreadCount > 0 && (
+                              <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#6D2932] text-[#FFF9EB] text-[10px] font-extrabold inline-flex items-center justify-center">
+                                {conv.unreadCount}
+                              </span>
+                            )}
+                            <ChevronRight className="w-4 h-4 text-[#6D2932]/50 dark:text-zinc-500 lg:hidden" />
+                          </div>
+                        </div>
                       </div>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Fil de conversation actif */}
-              <div className="lg:col-span-8 rounded-2xl bg-[#FFF9EB]/90 dark:bg-zinc-900/80 border border-[#C7B7A3]/60 dark:border-zinc-800 flex flex-col min-h-[380px] max-h-[460px] overflow-hidden">
+              {/* Fil de conversation actif (ordinateur côte à côte uniquement) */}
+              <div className="hidden lg:flex lg:col-span-8 rounded-2xl bg-[#FFF9EB]/90 dark:bg-zinc-900/80 border border-[#C7B7A3]/60 dark:border-zinc-800 flex-col min-h-[420px] max-h-[480px] overflow-hidden">
                 {selectedSupportConv ? (
                   <>
                     {/* En-tête conversation */}
@@ -941,7 +1101,7 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
                   )}
                 </div>
                 <p className="text-[11px] text-[#27272A]/70 dark:text-zinc-400">
-                  Suivez et traitez les signalements transmis par les membres Outlys
+                  Suivez, avertissez ou sanctionnez les signalements transmis par les membres Outlys
                 </p>
               </div>
             </div>
@@ -972,6 +1132,23 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
             </div>
           </div>
 
+          {moderationBanner && (
+            <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-semibold flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{moderationBanner}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModerationBanner(null)}
+                className="p-1 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {filteredReports.length === 0 ? (
             <div className="py-10 text-center rounded-2xl bg-[#FFF9EB]/70 dark:bg-zinc-800/40 border border-dashed border-[#C7B7A3]/70 dark:border-zinc-700 space-y-1.5">
               <CheckCircle2 className="w-8 h-8 text-emerald-600/70 dark:text-emerald-400/70 mx-auto" />
@@ -983,72 +1160,128 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {filteredReports.map((rep) => {
                 const statusInfo = STATUS_META[rep.status] || STATUS_META.pending;
+                const isAccountDeleted = rep.actionTaken === 'user_deleted';
+                const canTargetMember =
+                  !isAccountDeleted &&
+                  (Boolean(rep.targetUserId) || rep.targetType === 'user' || rep.targetType === 'message' || rep.targetType === 'event' || rep.targetType === 'photo');
+
                 return (
                   <div
                     key={rep.id}
-                    className="p-4 rounded-2xl bg-[#FFF9EB] dark:bg-zinc-800/70 border border-[#C7B7A3]/60 dark:border-zinc-700 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                    className="p-4 rounded-2xl bg-[#FFF9EB] dark:bg-zinc-800/70 border border-[#C7B7A3]/60 dark:border-zinc-700 space-y-3"
                   >
-                    <div className="space-y-1.5 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E8D8C4] dark:bg-zinc-700 text-[#6D2932] dark:text-amber-200">
-                          {TARGET_TYPE_LABELS[rep.targetType] || rep.targetType}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100/80 dark:bg-red-950/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/60 flex items-center gap-1">
-                          <AlertTriangle className="w-2.5 h-2.5" />
-                          <span>{REASON_LABELS[rep.reason] || rep.reason}</span>
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusInfo.className}`}>
-                          {statusInfo.label}
-                        </span>
+                    <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E8D8C4] dark:bg-zinc-700 text-[#6D2932] dark:text-amber-200">
+                            {TARGET_TYPE_LABELS[rep.targetType] || rep.targetType}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100/80 dark:bg-red-950/50 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-900/60 flex items-center gap-1">
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            <span>{REASON_LABELS[rep.reason] || rep.reason}</span>
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusInfo.className}`}>
+                            {statusInfo.label}
+                          </span>
+
+                          {rep.actionTaken === 'warned' && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-200 border border-amber-300/80 dark:border-amber-800 flex items-center gap-1">
+                              <ShieldAlert className="w-3 h-3" />
+                              <span>
+                                Avertissement envoyé{rep.actionAt ? ` le ${formatDateTime(rep.actionAt)}` : ''}
+                              </span>
+                            </span>
+                          )}
+
+                          {rep.actionTaken === 'user_deleted' && (
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white flex items-center gap-1">
+                              <UserX className="w-3 h-3" />
+                              <span>Compte supprimé</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs sm:text-sm font-bold text-[#27272A] dark:text-[#FFF9EB] break-words">
+                          Cible : {rep.targetLabel || rep.targetId}
+                          {rep.targetUserName ? (
+                            <span className="font-normal text-[#27272A]/75 dark:text-zinc-400">
+                              {' '}
+                              — {rep.targetUserName}
+                              {rep.targetUserHandle ? ` (${rep.targetUserHandle})` : ''}
+                            </span>
+                          ) : null}
+                        </p>
+
+                        {rep.comment && rep.comment.trim() && (
+                          <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 bg-[#E8D8C4]/45 dark:bg-zinc-900/60 p-2 rounded-xl border border-[#C7B7A3]/40 dark:border-zinc-700">
+                            « {rep.comment} »
+                          </p>
+                        )}
+
+                        <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400">
+                          Signalé par <strong>{rep.reporterName || rep.reporterId}</strong> •{' '}
+                          {formatDateTime(rep.createdAt) || rep.createdAt}
+                        </p>
                       </div>
 
-                      <p className="text-xs sm:text-sm font-bold text-[#27272A] dark:text-[#FFF9EB] break-words">
-                        Cible : {rep.targetLabel || rep.targetId}
-                      </p>
-
-                      {rep.comment && rep.comment.trim() && (
-                        <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 bg-[#E8D8C4]/45 dark:bg-zinc-900/60 p-2 rounded-xl border border-[#C7B7A3]/40 dark:border-zinc-700">
-                          « {rep.comment} »
-                        </p>
-                      )}
-
-                      <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400">
-                        Signalé par <strong>{rep.reporterName || rep.reporterId}</strong> •{' '}
-                        {formatDateTime(rep.createdAt) || rep.createdAt}
-                      </p>
+                      {/* Sélecteur de statut modifiable */}
+                      <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                        {(
+                          [
+                            { id: 'pending', label: 'En attente', icon: Clock },
+                            { id: 'resolved', label: 'Traité', icon: CheckCircle2 },
+                            { id: 'ignored', label: 'Ignoré', icon: XCircle },
+                          ] as const
+                        ).map((opt) => {
+                          const Icon = opt.icon;
+                          const active = rep.status === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              disabled={updatingReportId === rep.id || active}
+                              onClick={() => handleReportStatusChange(rep.id, opt.id)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:cursor-default ${
+                                active
+                                  ? 'bg-[#6D2932] text-[#FFF9EB] shadow-xs'
+                                  : 'bg-[#E8D8C4]/70 dark:bg-zinc-900 text-[#27272A] dark:text-zinc-300 hover:bg-[#E8D8C4] dark:hover:bg-zinc-700 border border-[#C7B7A3]/50 dark:border-zinc-700'
+                              }`}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
 
-                    {/* Sélecteur de statut modifiable */}
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {(
-                        [
-                          { id: 'pending', label: 'En attente', icon: Clock },
-                          { id: 'resolved', label: 'Traité', icon: CheckCircle2 },
-                          { id: 'ignored', label: 'Ignoré', icon: XCircle },
-                        ] as const
-                      ).map((opt) => {
-                        const Icon = opt.icon;
-                        const active = rep.status === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            disabled={updatingReportId === rep.id || active}
-                            onClick={() => handleReportStatusChange(rep.id, opt.id)}
-                            className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer disabled:cursor-default ${
-                              active
-                                ? 'bg-[#6D2932] text-[#FFF9EB] shadow-xs'
-                                : 'bg-[#E8D8C4]/70 dark:bg-zinc-900 text-[#27272A] dark:text-zinc-300 hover:bg-[#E8D8C4] dark:hover:bg-zinc-700 border border-[#C7B7A3]/50 dark:border-zinc-700'
-                            }`}
-                          >
-                            <Icon className="w-3 h-3" />
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
+                    {/* Actions concrètes de modération : Avertir / Supprimer le compte */}
+                    <div className="pt-2.5 border-t border-[#C7B7A3]/40 dark:border-zinc-700/70 flex flex-wrap items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={!canTargetMember}
+                        onClick={() => openWarningModal(rep)}
+                        className="px-3 py-1.5 rounded-xl bg-[#E8D8C4] dark:bg-zinc-900 text-[#6D2932] dark:text-amber-200 border border-[#C7B7A3] dark:border-zinc-700 hover:bg-[#6D2932] hover:text-[#FFF9EB] text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        <span>Envoyer un avertissement</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!canTargetMember}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeletingReport(rep);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-red-600 text-white hover:bg-red-700 text-[11px] font-bold flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs disabled:opacity-45 disabled:cursor-not-allowed"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>Supprimer le compte</span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -1057,6 +1290,307 @@ export const AdminSite: React.FC<AdminSiteProps> = ({
           )}
         </div>
       </main>
+
+      {/* VUE MOBILE PLEIN ÉCRAN FAÇON INSTAGRAM / SNAPCHAT POUR LA CONVERSATION SUPPORT */}
+      {mobileSupportChatOpen && selectedSupportConv && (
+        <div className="fixed inset-0 z-50 lg:hidden flex flex-col bg-[#FFF9EB] dark:bg-[#18181B] animate-fade-in">
+          {/* Barre supérieure avec bouton retour ← */}
+          <div className="px-3 py-3 bg-[#FFF9EB] dark:bg-[#18181B] border-b border-[#C7B7A3]/50 dark:border-zinc-800 flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMobileSupportChatOpen(false)}
+              aria-label="Retour aux conversations"
+              className="p-2 rounded-full bg-[#E8D8C4]/80 dark:bg-zinc-800 text-[#6D2932] dark:text-[#FFF9EB] hover:bg-[#E8D8C4] cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+
+            {selectedSupportConv.userAvatar ? (
+              <img
+                src={selectedSupportConv.userAvatar}
+                alt={selectedSupportConv.userName}
+                className="w-9 h-9 rounded-full object-cover border border-[#C7B7A3] shrink-0"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full bg-[#6D2932] text-[#FFF9EB] font-bold text-xs flex items-center justify-center shrink-0">
+                {(selectedSupportConv.userName || 'U').slice(0, 1).toUpperCase()}
+              </div>
+            )}
+
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-bold text-[#6D2932] dark:text-[#FFF9EB] truncate">
+                {selectedSupportConv.userName}
+              </p>
+              {selectedSupportConv.userEmail && (
+                <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400 truncate">
+                  {selectedSupportConv.userEmail}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Fil de messages plein écran */}
+          <div className="flex-1 overflow-y-auto custom-scrollbar p-4 space-y-3">
+            {selectedSupportConv.messages.map((msg) => {
+              const isAdminMsg = msg.senderRole === 'admin';
+              return (
+                <div
+                  key={msg.id}
+                  className={`flex flex-col ${isAdminMsg ? 'items-end' : 'items-start'}`}
+                >
+                  <div
+                    className={`max-w-[84%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-2xs ${
+                      isAdminMsg
+                        ? 'bg-[#6D2932] text-[#FFF9EB] rounded-br-sm'
+                        : 'bg-white dark:bg-zinc-800 text-[#27272A] dark:text-[#FFF9EB] border border-[#C7B7A3]/60 dark:border-zinc-700 rounded-bl-sm'
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold opacity-80 mb-0.5">
+                      {isAdminMsg ? msg.senderName || 'Équipe Outlys' : selectedSupportConv.userName}
+                    </p>
+                    <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                  </div>
+                  <span className="text-[10px] text-[#27272A]/55 dark:text-zinc-500 mt-1 px-1">
+                    {formatDateTime(msg.createdAt) || ''}
+                  </span>
+                </div>
+              );
+            })}
+            <div ref={mobileSupportMessagesEndRef} />
+          </div>
+
+          {/* Champ de réponse collé en bas */}
+          <form
+            onSubmit={handleSendSupportReply}
+            className="p-3 border-t border-[#C7B7A3]/50 dark:border-zinc-800 bg-[#FFF9EB] dark:bg-zinc-900 shrink-0 space-y-1.5"
+          >
+            {supportNotice && (
+              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1 px-1">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{supportNotice}</span>
+              </p>
+            )}
+            <div className="flex items-end gap-2">
+              <textarea
+                value={supportReplyDraft}
+                onChange={(e) => setSupportReplyDraft(e.target.value)}
+                rows={1}
+                maxLength={2000}
+                placeholder={`Écrire à ${selectedSupportConv.userName}...`}
+                className="flex-1 px-3.5 py-2.5 rounded-2xl bg-white dark:bg-zinc-800 border border-[#C7B7A3] dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB] placeholder:text-[#27272A]/45 dark:placeholder:text-zinc-500 focus:outline-none focus:border-[#6D2932] resize-none max-h-28"
+              />
+              <button
+                type="submit"
+                disabled={!supportReplyDraft.trim() || sendingSupportReply}
+                aria-label="Envoyer la réponse"
+                className="px-4 py-2.5 rounded-2xl bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all cursor-pointer shadow-xs disabled:opacity-45 flex items-center gap-1.5 shrink-0 h-[40px]"
+              >
+                {sendingSupportReply ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                <span>Envoyer</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* MODALE : ENVOYER UN AVERTISSEMENT */}
+      {warningReport && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div
+            onClick={() => !sendingWarning && setWarningReport(null)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-fade-in"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative w-full max-w-lg bg-[#FFF9EB] dark:bg-[#18181B] rounded-3xl shadow-2xl border border-[#C7B7A3]/70 dark:border-zinc-800 p-5 sm:p-6 z-10 max-h-[92vh] overflow-y-auto custom-scrollbar animate-scale-in space-y-4"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-2xl bg-[#6D2932] text-[#FFF9EB]">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                    Envoyer un avertissement
+                  </h3>
+                  <p className="text-[11px] text-[#27272A]/70 dark:text-zinc-400">
+                    Destinataire :{' '}
+                    <strong>
+                      {warningReport.targetUserName || warningReport.targetLabel || 'Membre signalé'}
+                    </strong>
+                    {warningReport.targetUserHandle ? ` (${warningReport.targetUserHandle})` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !sendingWarning && setWarningReport(null)}
+                className="p-1.5 rounded-full hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 text-[#27272A] dark:text-zinc-400 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSendWarning} className="space-y-4">
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-[#6D2932] dark:text-amber-200">
+                  Choisir un modèle pré-rédigé
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {WARNING_TEMPLATES.map((tpl) => {
+                    const active = selectedWarningTemplateId === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedWarningTemplateId(tpl.id);
+                          setWarningDraft(tpl.body);
+                        }}
+                        className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-[#6D2932] text-[#FFF9EB] border-[#6D2932] shadow-xs'
+                            : 'bg-[#E8D8C4]/50 dark:bg-zinc-900 border-[#C7B7A3]/60 dark:border-zinc-800 text-[#27272A] dark:text-zinc-200 hover:border-[#6D2932]'
+                        }`}
+                      >
+                        <span className="text-xs font-bold block">{tpl.title}</span>
+                        <span
+                          className={`text-[10px] block mt-0.5 leading-snug ${
+                            active ? 'text-[#E8D8C4]' : 'text-[#27272A]/65 dark:text-zinc-400'
+                          }`}
+                        >
+                          {tpl.subtitle}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-[#6D2932] dark:text-amber-200">
+                  Message d'avertissement (modifiable avant envoi)
+                </label>
+                <textarea
+                  value={warningDraft}
+                  onChange={(e) => setWarningDraft(e.target.value)}
+                  rows={5}
+                  maxLength={2000}
+                  required
+                  className="w-full px-3 py-2.5 rounded-2xl bg-white dark:bg-zinc-900 border border-[#C7B7A3] dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB] focus:outline-none focus:ring-2 focus:ring-[#6D2932]"
+                />
+                <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400">
+                  L'avertissement sera envoyé dans sa cloche de notifications, visible dans son espace Contact & Aide, et transmis par e-mail. Le signalement passera automatiquement en « Traité ».
+                </p>
+              </div>
+
+              {warningError && (
+                <div className="p-2.5 rounded-xl bg-red-100 dark:bg-red-950/50 border border-red-300 text-red-700 dark:text-red-300 text-xs font-semibold">
+                  {warningError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={sendingWarning}
+                  onClick={() => setWarningReport(null)}
+                  className="px-4 py-2 rounded-xl bg-[#E8D8C4]/70 dark:bg-zinc-800 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] hover:bg-[#E8D8C4] cursor-pointer"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="submit"
+                  disabled={!warningDraft.trim() || sendingWarning}
+                  className="px-5 py-2 rounded-xl bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                >
+                  {sendingWarning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  <span>Envoyer l'avertissement</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODALE : CONFIRMATION DE SUPPRESSION DÉFINITIVE DU COMPTE */}
+      {deletingReport && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div
+            onClick={() => !deletingAccount && setDeletingReport(null)}
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-fade-in"
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="relative w-full max-w-md bg-[#FFF9EB] dark:bg-[#18181B] rounded-3xl shadow-2xl border border-red-300 dark:border-red-900/60 p-5 sm:p-6 z-10 animate-scale-in space-y-4"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-red-200/70 dark:border-red-900/40">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-2xl bg-red-600 text-white">
+                  <UserX className="w-4 h-4" />
+                </div>
+                <h3 className="text-base sm:text-lg font-bold font-serif text-red-700 dark:text-red-400">
+                  Supprimer ce compte ?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => !deletingAccount && setDeletingReport(null)}
+                className="p-1.5 rounded-full hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 text-[#27272A] dark:text-zinc-400 cursor-pointer"
+                aria-label="Fermer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs text-[#27272A] dark:text-zinc-200 leading-relaxed">
+              <div className="p-3 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 space-y-1">
+                <p className="font-bold text-red-800 dark:text-red-300">
+                  Compte concerné :{' '}
+                  {deletingReport.targetUserName || deletingReport.targetLabel || 'Compte signalé'}
+                  {deletingReport.targetUserHandle ? ` (${deletingReport.targetUserHandle})` : ''}
+                </p>
+                <p className="text-red-700/90 dark:text-red-300/85">
+                  Attention : cette action est <strong>définitive et irréversible</strong>. Le compte utilisateur ainsi que toutes ses données associées (messages, photos, sorties, groupes créés) seront supprimés de la base de données.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="p-2.5 rounded-xl bg-red-100 dark:bg-red-950/50 border border-red-300 text-red-700 dark:text-red-300 text-xs font-semibold">
+                {deleteError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setDeletingReport(null)}
+                className="px-4 py-2 rounded-xl bg-[#E8D8C4]/70 dark:bg-zinc-800 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] hover:bg-[#E8D8C4] cursor-pointer"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={handleConfirmDeleteAccount}
+                className="px-5 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+              >
+                {deletingAccount ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UserX className="w-3.5 h-3.5" />}
+                <span>Supprimer définitivement</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

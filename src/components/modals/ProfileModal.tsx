@@ -25,7 +25,7 @@ import {
   MessageCircleQuestion,
   ChevronRight
 } from 'lucide-react';
-import { UserProfile, BlockedUser } from '../../types';
+import { UserProfile } from '../../types';
 import { CARTOON_AVATARS } from '../../constants/avatars';
 import { api } from '../../services/api';
 import { compressImage } from '../../utils/imageCompressor';
@@ -38,8 +38,6 @@ interface ProfileModalProps {
   onClose: () => void;
   currentUser: UserProfile;
   availableUsers?: UserProfile[];
-  blockedUsers?: BlockedUser[];
-  onUnblockUser?: (blockedId: string) => void;
   onSaveProfile: (updated: UserProfile) => void;
   onLogout?: () => void;
   onSwitchUser?: (user: UserProfile) => void;
@@ -55,8 +53,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onClose,
   currentUser,
   availableUsers = [],
-  blockedUsers = [],
-  onUnblockUser,
   onSaveProfile,
   onLogout,
   onSwitchUser,
@@ -1028,8 +1024,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         }}
         currentUser={currentUser}
         initialMode={contactFaqInitialMode}
-        blockedUsers={blockedUsers}
-        onUnblockUser={onUnblockUser}
       />
 
       {/* Modale de lecture dédiée aux informations légales */}

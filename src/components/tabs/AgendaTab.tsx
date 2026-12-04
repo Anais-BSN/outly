@@ -73,7 +73,6 @@ interface AgendaTabProps {
   onOpenGalleryFiltered?: (eventId: string) => void;
   onOpenExpensesTab?: () => void;
   onReport?: (target: ReportTarget) => void;
-  onBlockUser?: (userId: string, userName: string) => void;
   onViewImage?: (item: GalleryItem) => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
@@ -110,7 +109,6 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
   onOpenGalleryFiltered,
   onOpenExpensesTab,
   onReport,
-  onBlockUser,
   onViewImage,
   onViewAvatar,
 }) => {
@@ -337,7 +335,6 @@ export const AgendaTab: React.FC<AgendaTabProps> = ({
         onOpenGalleryFiltered={onOpenGalleryFiltered}
         onOpenExpensesTab={onOpenExpensesTab}
         onReport={onReport}
-        onBlockUser={onBlockUser}
         onViewImage={onViewImage}
         onViewAvatar={onViewAvatar}
       />

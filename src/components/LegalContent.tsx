@@ -105,7 +105,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
         <div className="p-4 rounded-2xl bg-[#E8D8C4]/50 dark:bg-zinc-900/80 border border-[#C7B7A3]/50 dark:border-zinc-800 space-y-2">
           <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs uppercase tracking-wider">
             <Building2 className="w-4 h-4" />
-            <span>1. Éditeur et créatrice de la plateforme</span>
+            <span>1. Éditeur de l'application</span>
           </div>
           <p className="text-xs sm:text-sm">
             L'application et le service <strong>Outlys</strong> (<em>outlys.fr</em>) sont créés et édités par{' '}
@@ -125,7 +125,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
               </span>
             </p>
             <p>
-              <strong>Direction de la publication :</strong> Anaïs BOISSON, créatrice et éditrice d'Outlys, joignable à l'adresse ci-dessus.
+              <strong>Direction de la publication :</strong> assurée par l'éditeur, joignable à l'adresse ci-dessus.
             </p>
           </div>
         </div>
@@ -171,7 +171,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
             <span>4. Propriété intellectuelle</span>
           </div>
           <p className="text-xs sm:text-sm text-[#27272A]/85 dark:text-zinc-300">
-            La marque « Outlys », le domaine <em>outlys.fr</em>, le code source, les logos, interfaces et textes originaux sont la propriété exclusive de sa créatrice et éditrice, <strong>Anaïs BOISSON</strong>. Toute reproduction ou extraction non autorisée est interdite.
+            La marque « Outlys », le domaine <em>outlys.fr</em>, le code source, les logos, interfaces et textes originaux sont la propriété exclusive de l'éditeur. Toute reproduction ou extraction non autorisée est interdite.
           </p>
         </div>
       </div>
@@ -225,19 +225,18 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
           </p>
         </div>
 
-        {/* 4. Modération, signalement & blocage */}
+        {/* 4. Modération & signalement */}
         <div className="p-4 rounded-2xl bg-white/75 dark:bg-zinc-900/60 border border-[#C7B7A3]/40 dark:border-zinc-800 space-y-2">
           <div className="flex items-center gap-2 text-[#6D2932] dark:text-amber-200 font-bold text-xs uppercase tracking-wider">
             <Flag className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-            <span>4. Règles de conduite, signalement et blocage</span>
+            <span>4. Règles de conduite et signalement</span>
           </div>
           <p className="text-xs sm:text-sm">
             Outlys applique une tolérance zéro envers le harcèlement, les contenus violents, illicites, haineux, le spam, les faux profils et le partage de photos sans consentement.
           </p>
           <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-            <p>• <strong>Signaler :</strong> chaque événement, message, photo ou profil membre peut être signalé en un clic avec choix du motif. Les signalements sont examinés par notre modération.</p>
-            <p>• <strong>Bloquer :</strong> vous pouvez bloquer tout utilisateur à tout moment pour masquer immédiatement ses messages et contenus dans votre interface.</p>
-            <p>• <strong>Sanctions :</strong> tout manquement grave entraîne la suppression du contenu et la suspension définitive du compte concerné.</p>
+            <p>• <strong>Signaler :</strong> chaque événement, message, photo ou profil membre peut être signalé en un clic avec choix du motif. Les signalements sont examinés par la modération d'Outlys.</p>
+            <p>• <strong>Sanctions :</strong> tout manquement peut entraîner un avertissement officiel, la suppression du contenu ou la suppression définitive du compte concerné.</p>
           </div>
         </div>
 
@@ -280,7 +279,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
             <strong>Vie du groupe :</strong> événements, tâches, covoiturages, liens de playlists, messages, photos et dépenses partagées.
           </li>
           <li>
-            <strong>Sécurité & modération :</strong> signalements soumis, liste personnelle d'utilisateurs bloqués et compteur agrégé de visites journalières (strictement anonyme, sans identifiant individuel ni cookie publicitaire).
+            <strong>Sécurité & modération :</strong> signalements soumis et compteur agrégé de visites journalières (strictement anonyme, sans identifiant individuel ni cookie publicitaire).
           </li>
         </ul>
       </div>
@@ -321,7 +320,7 @@ export const LegalContent: React.FC<LegalContentProps> = ({ activeDoc }) => {
           <a href="mailto:boisson.ana@gmail.com" className="underline font-bold">
             boisson.ana@gmail.com
           </a>{' '}
-          (réponse sous 30 jours maximum) — responsable du traitement : <strong>Anaïs BOISSON</strong>.
+          (réponse sous 30 jours maximum).
         </p>
       </div>
     </div>

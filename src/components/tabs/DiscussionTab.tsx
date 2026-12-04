@@ -24,8 +24,7 @@ import {
   PhoneCall,
   Video,
   Radio,
-  Flag,
-  Ban
+  Flag
 } from 'lucide-react';
 import { ChatMessage, UserProfile, GroupMember, GroupCallSession } from '../../types';
 import { formatDateTime, formatTimeOnly } from '../../utils/formatters';
@@ -45,7 +44,6 @@ interface DiscussionTabProps {
   onEditMessage?: (messageId: string, newText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
   onReport?: (target: ReportTarget) => void;
-  onBlockUser?: (userId: string, userName: string) => void;
   onViewAvatar?: (url: string, title?: string, subtitle?: string) => void;
   onStartCall?: (type: 'audio' | 'video') => void;
   activeCall?: GroupCallSession | null;
@@ -63,7 +61,6 @@ interface MessageItemProps {
   onEditMessage?: (messageId: string, newText: string) => void;
   onDeleteMessage?: (messageId: string) => void;
   onReport?: (target: ReportTarget) => void;
-  onBlockUser?: (userId: string, userName: string) => void;
   onViewAvatar?: (url: string, title?: string, subtitle?: string) => void;
   activeCall?: GroupCallSession | null;
   onJoinCall?: () => void;
@@ -79,7 +76,6 @@ const MessageItem = React.memo<MessageItemProps>(({
   onEditMessage,
   onDeleteMessage,
   onReport,
-  onBlockUser,
   onViewAvatar,
   activeCall,
   onJoinCall,
@@ -458,53 +454,31 @@ const MessageItem = React.memo<MessageItemProps>(({
             </button>
           )}
 
-          {/* Signaler / Bloquer pour les messages des autres membres */}
-          {!isMe && !message.isSystem && (onReport || onBlockUser) && (
+          {/* Signaler pour les messages des autres membres */}
+          {!isMe && !message.isSystem && onReport && (
             <>
               <div className="w-[1px] h-3.5 bg-black/15 dark:bg-white/20 mx-0.5" />
-              {onReport && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onReport({
-                      targetType: 'message',
-                      targetId: message.id,
-                      targetUserId: message.senderId,
-                      targetUserName: message.senderName || 'Membre',
-                      targetLabel: message.text
-                        ? `${message.senderName || 'Membre'} : "${message.text.slice(0, 80)}"`
-                        : `Message de ${message.senderName || 'Membre'}`,
-                      groupId: message.groupId,
-                    });
-                    setIsMenuOpen(false);
-                    setIsPickerOpen(false);
-                  }}
-                  className="p-1 text-[#6D2932] dark:text-amber-200 hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 rounded-full transition-colors cursor-pointer"
-                  title="Signaler ce message"
-                >
-                  <Flag className="w-3.5 h-3.5 stroke-[2.2]" />
-                </button>
-              )}
-              {onBlockUser && message.senderId && message.senderId !== 'system' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        `Bloquer ${message.senderName || 'cet utilisateur'} ? Ses messages et contenus seront immédiatement masqués pour vous.`
-                      )
-                    ) {
-                      onBlockUser(message.senderId, message.senderName || 'Utilisateur');
-                    }
-                    setIsMenuOpen(false);
-                    setIsPickerOpen(false);
-                  }}
-                  className="p-1 text-red-600 hover:text-red-700 hover:bg-red-100 dark:hover:bg-red-950/50 rounded-full transition-colors cursor-pointer"
-                  title={`Bloquer ${message.senderName || 'cet utilisateur'}`}
-                >
-                  <Ban className="w-3.5 h-3.5 stroke-[2.2]" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onReport({
+                    targetType: 'message',
+                    targetId: message.id,
+                    targetUserId: message.senderId,
+                    targetUserName: message.senderName || 'Membre',
+                    targetLabel: message.text
+                      ? `${message.senderName || 'Membre'} : "${message.text.slice(0, 80)}"`
+                      : `Message de ${message.senderName || 'Membre'}`,
+                    groupId: message.groupId,
+                  });
+                  setIsMenuOpen(false);
+                  setIsPickerOpen(false);
+                }}
+                className="p-1 text-[#6D2932] dark:text-amber-200 hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 rounded-full transition-colors cursor-pointer"
+                title="Signaler ce message"
+              >
+                <Flag className="w-3.5 h-3.5 stroke-[2.2]" />
+              </button>
             </>
           )}
         </div>
@@ -814,7 +788,6 @@ export const DiscussionTab: React.FC<DiscussionTabProps> = ({
   onEditMessage,
   onDeleteMessage,
   onReport,
-  onBlockUser,
   onViewAvatar,
   onStartCall,
   activeCall,
@@ -1197,7 +1170,6 @@ export const DiscussionTab: React.FC<DiscussionTabProps> = ({
               onEditMessage={onEditMessage}
               onDeleteMessage={onDeleteMessage}
               onReport={onReport}
-              onBlockUser={onBlockUser}
               onViewAvatar={onViewAvatar}
               activeCall={activeCall}
               onJoinCall={onJoinCall}

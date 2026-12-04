@@ -469,6 +469,86 @@ var emailService = {
       console.error("Erreur lors de l'envoi de l'e-mail de v\xE9rification:", error);
       return { success: false, error: error.message };
     }
+  },
+  /**
+   * Envoi d'un e-mail d'avertissement de modération
+   */
+  async sendModerationWarning({
+    toEmail,
+    userName,
+    warningMessage
+  }) {
+    const appUrl = getCleanAppUrl();
+    const subject = "Avertissement de mod\xE9ration - Outlys";
+    const escapeHtml = (value) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const safeMessageHtml = escapeHtml(warningMessage).replace(/\n/g, "<br />");
+    const safeUserName = userName ? escapeHtml(userName) : "";
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${subject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #FAF8F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF8F5; padding: 40px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 560px; background-color: #FDFBF7; border: 1px solid #EBE3DA; border-radius: 24px; box-shadow: 0 4px 20px rgba(93, 13, 24, 0.05); overflow: hidden; padding: 36px 28px;">
+                <tr>
+                  <td align="center" style="padding-bottom: 20px;">
+                    <h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 30px; font-weight: bold; color: #5D0D18;">Outlys</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 16px;">
+                    <h2 style="margin: 0; font-size: 19px; font-weight: bold; color: #5D0D18;">Message de la mod\xE9ration Outlys</h2>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 20px; font-size: 15px; line-height: 1.6; color: #27272A;">
+                    <p style="margin: 0 0 14px 0;">Bonjour${safeUserName ? ` <strong>${safeUserName}</strong>` : ""},</p>
+                    <div style="padding: 16px; background-color: #FFF9EB; border: 1px solid #C7B7A3; border-radius: 16px; color: #27272A; font-size: 14px; line-height: 1.6;">
+                      ${safeMessageHtml}
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 24px;">
+                    <a href="${appUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 12px 28px; color: #FFFFFF; font-size: 14px; font-weight: bold; text-decoration: none; border-radius: 50px; background-color: #5D0D18;">
+                      Ouvrir Outlys
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 18px;">
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Vous pouvez \xE9galement retrouver ce message dans votre rubrique Profil \u2192 Contact & Aide.</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+    if (!resend) {
+      console.log(`[Resend SIMULATION] Avertissement de mod\xE9ration envoy\xE9 \xE0 ${toEmail}`);
+      return { success: true, simulated: true, id: `sim-${Date.now()}` };
+    }
+    try {
+      const data = await resend.emails.send({
+        from: "Outlys <invitation@outlys.fr>",
+        to: toEmail,
+        subject,
+        html: htmlContent
+      });
+      return { success: true, data };
+    } catch (error) {
+      console.error("Erreur lors de l'envoi de l'avertissement Resend:", error);
+      return { success: false, error: error.message };
+    }
   }
 };
 
@@ -770,10 +850,16 @@ var ensureLot70BSchema = () => {
             reason VARCHAR(100) NOT NULL,
             comment TEXT DEFAULT '',
             status VARCHAR(50) DEFAULT 'pending',
+            action_taken VARCHAR(50),
+            action_at TIMESTAMP WITH TIME ZONE,
+            warning_message TEXT DEFAULT '',
             created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
             updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
           );
         `);
+        await query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS action_taken VARCHAR(50);`);
+        await query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS action_at TIMESTAMP WITH TIME ZONE;`);
+        await query(`ALTER TABLE reports ADD COLUMN IF NOT EXISTS warning_message TEXT DEFAULT '';`);
         await query(`CREATE INDEX IF NOT EXISTS idx_reports_status_created ON reports(status, created_at DESC);`);
         await query(`
           CREATE TABLE IF NOT EXISTS user_blocks (
@@ -5722,6 +5808,11 @@ apiRouter.post("/reports", async (req, res) => {
       const uRes = await query(`SELECT name FROM users WHERE id = $1`, [reporterId]);
       finalReporterName = uRes.rows[0]?.name || "Utilisateur";
     }
+    const resolvedTargetUserId = await resolveReportTargetUserId({
+      target_user_id: targetUserId ? String(targetUserId).trim() : null,
+      target_type: String(targetType).trim(),
+      target_id: String(targetId).trim()
+    });
     const reportId = `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await query(
       `INSERT INTO reports (id, reporter_id, reporter_name, target_type, target_id, target_user_id, target_label, group_id, reason, comment, status, created_at, updated_at)
@@ -5732,7 +5823,7 @@ apiRouter.post("/reports", async (req, res) => {
         finalReporterName,
         String(targetType).trim(),
         String(targetId).trim(),
-        targetUserId ? String(targetUserId).trim() : null,
+        resolvedTargetUserId,
         String(targetLabel || "").trim().slice(0, 300),
         groupId ? String(groupId).trim() : null,
         String(reason).trim(),
@@ -5903,21 +5994,67 @@ apiRouter.get("/admin/stats", async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+var resolveReportTargetUserId = async (rep) => {
+  if (rep.target_user_id && String(rep.target_user_id).trim()) {
+    return String(rep.target_user_id).trim();
+  }
+  const tType = String(rep.target_type || "").trim();
+  const tId = String(rep.target_id || "").trim();
+  if (!tId) return null;
+  if (tType === "user") return tId;
+  if (tType === "event") {
+    const r = await query(`SELECT organizer_id FROM events WHERE id = $1 LIMIT 1`, [tId]).catch(() => ({ rows: [] }));
+    return r.rows[0]?.organizer_id || null;
+  }
+  if (tType === "message") {
+    const r = await query(`SELECT sender_id FROM chat_messages WHERE id = $1 LIMIT 1`, [tId]).catch(() => ({ rows: [] }));
+    return r.rows[0]?.sender_id || null;
+  }
+  if (tType === "photo") {
+    const r = await query(`SELECT uploader_id FROM gallery_items WHERE id = $1 LIMIT 1`, [tId]).catch(() => ({ rows: [] }));
+    return r.rows[0]?.uploader_id || null;
+  }
+  return null;
+};
+var fetchFormattedAdminReportById = async (reportId) => {
+  const res = await query(
+    `SELECT r.id, r.reporter_id as "reporterId", r.reporter_name as "reporterName",
+            r.target_type as "targetType", r.target_id as "targetId",
+            r.target_user_id as "targetUserId", r.target_label as "targetLabel",
+            r.group_id as "groupId", r.reason, r.comment, r.status,
+            r.action_taken as "actionTaken", r.action_at as "actionAt",
+            r.warning_message as "warningMessage",
+            r.created_at as "createdAt", r.updated_at as "updatedAt",
+            u.name as "targetUserName", u.handle as "targetUserHandle",
+            u.email as "targetUserEmail", (u.id IS NOT NULL) as "targetUserExists"
+     FROM reports r
+     LEFT JOIN users u ON r.target_user_id = u.id
+     WHERE r.id = $1
+     LIMIT 1`,
+    [reportId]
+  );
+  return res.rows[0] || null;
+};
 apiRouter.get("/admin/reports", async (req, res) => {
   try {
     await ensureLot70BSchema();
     const auth = await verifyAdminRequest(req, res);
     if (!auth.ok) return;
     const result = await query(
-      `SELECT id, reporter_id as "reporterId", reporter_name as "reporterName",
-              target_type as "targetType", target_id as "targetId",
-              target_user_id as "targetUserId", target_label as "targetLabel",
-              group_id as "groupId", reason, comment, status,
-              created_at as "createdAt", updated_at as "updatedAt"
-       FROM reports
+      `SELECT r.id, r.reporter_id as "reporterId", r.reporter_name as "reporterName",
+              r.target_type as "targetType", r.target_id as "targetId",
+              r.target_user_id as "targetUserId", r.target_label as "targetLabel",
+              r.group_id as "groupId", r.reason, r.comment, r.status,
+              r.action_taken as "actionTaken", r.action_at as "actionAt",
+              r.warning_message as "warningMessage",
+              r.created_at as "createdAt", r.updated_at as "updatedAt",
+              u.name as "targetUserName", u.handle as "targetUserHandle",
+              u.email as "targetUserEmail", (u.id IS NOT NULL) as "targetUserExists"
+       FROM reports r
+       LEFT JOIN users u ON r.target_user_id = u.id
        ORDER BY
-         CASE WHEN status = 'pending' THEN 0 ELSE 1 END ASC,
-         created_at DESC
+         CASE WHEN r.status = 'pending' THEN 0 ELSE 1 END ASC,
+         r.created_at DESC
        LIMIT 200`
     );
     res.json({
@@ -5939,26 +6076,205 @@ apiRouter.put("/admin/reports/:id", async (req, res) => {
     if (!["pending", "resolved", "ignored"].includes(status)) {
       return res.status(400).json({ error: "Statut de mod\xE9ration invalide." });
     }
-    const result = await query(
-      `UPDATE reports
-       SET status = $1, updated_at = NOW()
-       WHERE id = $2
-       RETURNING id, reporter_id as "reporterId", reporter_name as "reporterName",
-                 target_type as "targetType", target_id as "targetId",
-                 target_user_id as "targetUserId", target_label as "targetLabel",
-                 group_id as "groupId", reason, comment, status,
-                 created_at as "createdAt", updated_at as "updatedAt"`,
+    const upd = await query(
+      `UPDATE reports SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING id`,
       [status, id]
     );
-    if (result.rows.length === 0) {
+    if (upd.rows.length === 0) {
       return res.status(404).json({ error: "Signalement introuvable." });
     }
+    const report = await fetchFormattedAdminReportById(id);
     res.json({
       success: true,
-      report: result.rows[0]
+      report
     });
   } catch (err) {
     console.error("Error in PUT /admin/reports/:id:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/admin/reports/:id/warn", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const { id } = req.params;
+    const adminUserId = String(req.headers["x-user-id"] || req.query.userId || req.body?.userId || "admin").trim();
+    const warningMessage = String(req.body?.message || "").trim();
+    if (!warningMessage) {
+      return res.status(400).json({ error: "Veuillez saisir le message d'avertissement." });
+    }
+    const repRes = await query(`SELECT * FROM reports WHERE id = $1 LIMIT 1`, [id]);
+    if (repRes.rows.length === 0) {
+      return res.status(404).json({ error: "Signalement introuvable." });
+    }
+    const rawReport = repRes.rows[0];
+    const targetUserId = await resolveReportTargetUserId(rawReport);
+    if (!targetUserId || targetUserId.startsWith("user-virt-")) {
+      return res.status(400).json({ error: "Impossible d'identifier un compte membre associ\xE9 \xE0 ce signalement." });
+    }
+    const userRes = await query(
+      `SELECT id, name, handle, email, avatar FROM users WHERE id = $1 AND COALESCE(is_deleted, false) = false LIMIT 1`,
+      [targetUserId]
+    );
+    if (userRes.rows.length === 0) {
+      return res.status(404).json({ error: "Le compte utilisateur cibl\xE9 n'existe plus." });
+    }
+    const targetUser = userRes.rows[0];
+    const clippedWarning = warningMessage.slice(0, 2e3);
+    const msgId = `sup-warn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const insertMsgRes = await query(
+      `INSERT INTO support_messages (
+         id, user_id, user_name, user_email, user_avatar,
+         sender_role, sender_id, sender_name, content,
+         read_by_user, read_by_admin, created_at
+       )
+       VALUES ($1, $2, $3, $4, $5, 'admin', $6, 'Mod\xE9ration Outlys', $7, FALSE, TRUE, NOW())
+       RETURNING id, user_id as "userId", user_name as "userName", user_email as "userEmail",
+                 user_avatar as "userAvatar", sender_role as "senderRole",
+                 sender_id as "senderId", sender_name as "senderName",
+                 content, read_by_user as "readByUser", read_by_admin as "readByAdmin",
+                 created_at as "createdAt"`,
+      [
+        msgId,
+        targetUser.id,
+        targetUser.name || "Utilisateur",
+        targetUser.email || "",
+        targetUser.avatar || "",
+        adminUserId,
+        clippedWarning
+      ]
+    );
+    const createdMsg = insertMsgRes.rows[0];
+    realtimeBroadcaster.broadcast({
+      type: "support:message",
+      userId: targetUser.id,
+      data: createdMsg
+    });
+    const notifId = `notif-warn-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const notifTitle = "Avertissement de mod\xE9ration Outlys";
+    const notifPreview = clippedWarning.length > 150 ? `${clippedWarning.slice(0, 147)}...` : clippedWarning;
+    const notifTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+    await query(
+      `INSERT INTO notifications (id, user_id, type, title, message, timestamp, read)
+       VALUES ($1, $2, 'warning', $3, $4, NOW(), FALSE)`,
+      [notifId, targetUser.id, notifTitle, notifPreview]
+    ).catch((e) => console.error("Moderation warning notification insert warning:", e));
+    realtimeBroadcaster.broadcast({
+      type: "notification:created",
+      userId: targetUser.id,
+      data: {
+        id: notifId,
+        userId: targetUser.id,
+        type: "warning",
+        title: notifTitle,
+        message: notifPreview,
+        timestamp: notifTimestamp,
+        read: false
+      }
+    });
+    let emailSent = false;
+    if (targetUser.email && targetUser.email.includes("@") && !targetUser.email.endsWith("@outlys.fr") && !targetUser.email.endsWith("@outly.app")) {
+      const mailRes = await emailService.sendModerationWarning({
+        toEmail: targetUser.email,
+        userName: targetUser.name || void 0,
+        warningMessage: clippedWarning
+      }).catch(() => ({ success: false }));
+      emailSent = Boolean(mailRes?.success);
+    }
+    await query(
+      `UPDATE reports
+       SET status = 'resolved',
+           target_user_id = COALESCE(target_user_id, $1),
+           action_taken = 'warned',
+           action_at = NOW(),
+           warning_message = $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [targetUser.id, clippedWarning, id]
+    );
+    const updatedReport = await fetchFormattedAdminReportById(id);
+    res.json({
+      success: true,
+      report: updatedReport,
+      emailSent
+    });
+  } catch (err) {
+    console.error("Error in POST /admin/reports/:id/warn:", err);
+    res.status(500).json({ error: err.message });
+  }
+});
+apiRouter.post("/admin/reports/:id/delete-user", async (req, res) => {
+  try {
+    await ensureLot70BSchema();
+    const auth = await verifyAdminRequest(req, res);
+    if (!auth.ok) return;
+    const { id } = req.params;
+    const repRes = await query(`SELECT * FROM reports WHERE id = $1 LIMIT 1`, [id]);
+    if (repRes.rows.length === 0) {
+      return res.status(404).json({ error: "Signalement introuvable." });
+    }
+    const rawReport = repRes.rows[0];
+    const targetUserId = await resolveReportTargetUserId(rawReport);
+    if (!targetUserId || targetUserId.startsWith("user-virt-")) {
+      return res.status(400).json({ error: "Impossible d'identifier un compte membre \xE0 supprimer pour ce signalement." });
+    }
+    const userRes = await query(`SELECT id, email FROM users WHERE id = $1 LIMIT 1`, [targetUserId]);
+    if (userRes.rows.length === 0) {
+      await query(
+        `UPDATE reports
+         SET status = 'resolved', action_taken = 'user_deleted', action_at = NOW(), updated_at = NOW()
+         WHERE id = $1`,
+        [id]
+      );
+      const updatedReport2 = await fetchFormattedAdminReportById(id);
+      return res.json({ success: true, report: updatedReport2, deletedUserId: targetUserId });
+    }
+    const targetEmail = String(userRes.rows[0]?.email || "").trim().toLowerCase();
+    const allowedAdmins = getAdminEmailsList();
+    if (targetEmail && allowedAdmins.includes(targetEmail)) {
+      return res.status(403).json({ error: "Impossible de supprimer un compte administrateur." });
+    }
+    await query(`DELETE FROM notifications WHERE user_id = $1`, [targetUserId]);
+    await query(`DELETE FROM event_rsvps WHERE user_id = $1`, [targetUserId]);
+    await query(`DELETE FROM group_members WHERE user_id = $1`, [targetUserId]);
+    await query(`DELETE FROM friends WHERE user_id = $1 OR friend_id = $1`, [targetUserId]);
+    await query(`DELETE FROM logistics_tasks WHERE assigned_to_id = $1 OR created_by = $1`, [targetUserId]);
+    await query(`DELETE FROM expenses WHERE paid_by_id = $1`, [targetUserId]);
+    await query(`DELETE FROM chat_messages WHERE sender_id = $1`, [targetUserId]);
+    await query(`DELETE FROM gallery_items WHERE uploader_id = $1`, [targetUserId]);
+    await query(`DELETE FROM poll_options WHERE poll_id IN (SELECT id FROM polls WHERE created_by = $1)`, [targetUserId]);
+    await query(`DELETE FROM polls WHERE created_by = $1`, [targetUserId]);
+    await query(`DELETE FROM events WHERE organizer_id = $1`, [targetUserId]);
+    await query(`DELETE FROM groups WHERE created_by = $1`, [targetUserId]);
+    await query(`DELETE FROM support_messages WHERE user_id = $1`, [targetUserId]).catch(() => {
+    });
+    await query(`DELETE FROM user_blocks WHERE blocker_id = $1 OR blocked_id = $1`, [targetUserId]).catch(() => {
+    });
+    await query(`DELETE FROM users WHERE id = $1`, [targetUserId]);
+    realtimeBroadcaster.broadcast({
+      type: "user:deleted",
+      userId: targetUserId,
+      data: { userId: targetUserId }
+    });
+    await query(
+      `UPDATE reports
+       SET status = 'resolved',
+           target_user_id = COALESCE(target_user_id, $1),
+           action_taken = 'user_deleted',
+           action_at = NOW(),
+           updated_at = NOW()
+       WHERE id = $2`,
+      [targetUserId, id]
+    );
+    const updatedReport = await fetchFormattedAdminReportById(id);
+    res.json({
+      success: true,
+      report: updatedReport,
+      deletedUserId: targetUserId
+    });
+  } catch (err) {
+    console.error("Error in POST /admin/reports/:id/delete-user:", err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -6005,8 +6321,8 @@ apiRouter.post("/support/messages", async (req, res) => {
     if (!cleanContent) {
       return res.status(400).json({ error: "Veuillez \xE9crire un message avant de l\u2019envoyer." });
     }
-    const uRes = await query(`SELECT name, email, avatar FROM users WHERE id = $1 LIMIT 1`, [cleanUserId]);
-    const user = uRes.rows[0] || { name: "Utilisateur", email: "", avatar: "" };
+    const uRes = await query(`SELECT name, handle, email, avatar FROM users WHERE id = $1 LIMIT 1`, [cleanUserId]);
+    const user = uRes.rows[0] || { name: "Utilisateur", handle: "", email: "", avatar: "" };
     const msgId = `sup-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const insertRes = await query(
       `INSERT INTO support_messages (
@@ -6037,6 +6353,52 @@ apiRouter.post("/support/messages", async (req, res) => {
       userId: cleanUserId,
       data: createdMsg
     });
+    try {
+      const adminEmails = getAdminEmailsList();
+      if (adminEmails.length > 0) {
+        const adminsRes = await query(
+          `SELECT id FROM users
+           WHERE COALESCE(is_deleted, false) = false
+             AND LOWER(TRIM(email)) = ANY($1::text[])`,
+          [adminEmails]
+        );
+        const senderLabel = user.handle && String(user.handle).trim() ? String(user.handle).trim().startsWith("@") ? String(user.handle).trim() : `@${String(user.handle).trim()}` : user.name || "un membre";
+        const notifTitle = `Nouveau message support de ${senderLabel}`;
+        const notifPreview = cleanContent.length > 140 ? `${cleanContent.slice(0, 137)}...` : cleanContent;
+        const notifTimestamp = (/* @__PURE__ */ new Date()).toISOString();
+        for (const adminRow of adminsRes.rows) {
+          const adminId = String(adminRow.id || "").trim();
+          if (!adminId || adminId === cleanUserId) continue;
+          const notifId = `notif-sup-admin-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+          await query(
+            `INSERT INTO notifications (id, user_id, type, title, message, timestamp, read)
+             VALUES ($1, $2, 'support_admin', $3, $4, NOW(), FALSE)`,
+            [notifId, adminId, notifTitle, notifPreview]
+          ).catch(() => {
+          });
+          realtimeBroadcaster.broadcast({
+            type: "notification:created",
+            userId: adminId,
+            data: {
+              id: notifId,
+              userId: adminId,
+              type: "support_admin",
+              title: notifTitle,
+              message: notifPreview,
+              timestamp: notifTimestamp,
+              read: false
+            }
+          });
+          realtimeBroadcaster.broadcast({
+            type: "support:message",
+            userId: adminId,
+            data: createdMsg
+          });
+        }
+      }
+    } catch (adminNotifErr) {
+      console.error("Admin support notification warning:", adminNotifErr);
+    }
     res.json(createdMsg);
   } catch (err) {
     console.error("Error in POST /support/messages:", err);

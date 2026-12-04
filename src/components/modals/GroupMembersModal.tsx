@@ -9,9 +9,7 @@ import {
   Sparkles,
   HelpCircle,
   AlertCircle,
-  Flag,
-  Ban,
-  UserCheck
+  Flag
 } from 'lucide-react';
 import { Group, GroupMember, UserProfile } from '../../types';
 import { ReportTarget } from './ReportModal';
@@ -26,9 +24,6 @@ interface GroupMembersModalProps {
   onInviteMore?: () => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
   onReport?: (target: ReportTarget) => void;
-  blockedUserIds?: string[];
-  onBlockUser?: (userId: string, userName: string) => void;
-  onUnblockUser?: (userId: string) => void;
 }
 
 export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
@@ -41,9 +36,6 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
   onInviteMore,
   onViewAvatar,
   onReport,
-  blockedUserIds = [],
-  onBlockUser,
-  onUnblockUser,
 }) => {
   if (!isOpen || !group) return null;
 
@@ -211,60 +203,25 @@ export const GroupMembersModal: React.FC<GroupMembersModalProps> = ({
                     <span>{isAdmin ? 'Admin' : 'Membre'}</span>
                   </span>
 
-                  {/* Signaler / Bloquer pour les autres membres */}
-                  {!isMe && !member.isVirtual && (
-                    <>
-                      {onReport && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onReport({
-                              targetType: 'user',
-                              targetId: memberUserId,
-                              targetUserId: memberUserId,
-                              targetUserName: memberName,
-                              targetLabel: `${memberName} (${member.handle || ''})`,
-                              groupId: group.id,
-                            })
-                          }
-                          title={`Signaler ${memberName}`}
-                          className="p-1.5 rounded-lg text-[#6D2932]/80 dark:text-amber-200 hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-                        >
-                          <Flag className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-
-                      {blockedUserIds.includes(memberUserId)
-                        ? onUnblockUser && (
-                            <button
-                              type="button"
-                              onClick={() => onUnblockUser(memberUserId)}
-                              title={`Débloquer ${memberName}`}
-                              className="px-2 py-1 rounded-lg text-[10px] font-bold bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 cursor-pointer flex items-center gap-1"
-                            >
-                              <UserCheck className="w-3 h-3" />
-                              <span className="hidden sm:inline">Débloquer</span>
-                            </button>
-                          )
-                        : onBlockUser && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (
-                                  window.confirm(
-                                    `Bloquer ${memberName} ? Ses messages et contenus seront immédiatement masqués pour vous.`
-                                  )
-                                ) {
-                                  onBlockUser(memberUserId, memberName);
-                                }
-                              }}
-                              title={`Bloquer ${memberName}`}
-                              className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-                            >
-                              <Ban className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                    </>
+                  {/* Signaler pour les autres membres */}
+                  {!isMe && !member.isVirtual && onReport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onReport({
+                          targetType: 'user',
+                          targetId: memberUserId,
+                          targetUserId: memberUserId,
+                          targetUserName: memberName,
+                          targetLabel: `${memberName} (${member.handle || ''})`,
+                          groupId: group.id,
+                        })
+                      }
+                      title={`Signaler ${memberName}`}
+                      className="p-1.5 rounded-lg text-[#6D2932]/80 dark:text-amber-200 hover:bg-[#E8D8C4] dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                    </button>
                   )}
 
                   {/* Explicit Exclusion button reserved for the Administrator */}

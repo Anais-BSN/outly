@@ -24,7 +24,6 @@ import {
   Loader2,
   FileText,
   Flag,
-  Ban,
   Circle,
   X,
 } from 'lucide-react';
@@ -87,7 +86,6 @@ interface EventDetailViewProps {
   onOpenGalleryFiltered?: (eventId: string) => void;
   onOpenExpensesTab?: () => void;
   onReport?: (target: ReportTarget) => void;
-  onBlockUser?: (userId: string, userName: string) => void;
   onViewImage?: (item: GalleryItem) => void;
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
@@ -148,7 +146,6 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   onOpenGalleryFiltered,
   onOpenExpensesTab,
   onReport,
-  onBlockUser,
   onViewImage,
   onViewAvatar,
 }) => {
@@ -638,9 +635,9 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
       {isChecklistIncomplete && (
         <div className="p-4 rounded-2xl bg-[#FFF9EB] dark:bg-zinc-900/80 border border-[#C7B7A3]/80 dark:border-zinc-800 shadow-2xs space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs sm:text-sm font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+            <h3 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
               Complète les informations
-            </span>
+            </h3>
             <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#E8D8C4] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-200">
               {completedChecklistCount}/{checklistItems.length}
             </span>
@@ -685,7 +682,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
 
       {/* 3. MINI TABLEAU DE BORD EN GRILLE (6 cartes compactes) */}
       <div className="space-y-2.5">
-        <h3 className="text-sm font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] px-1">
+        <h3 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] px-1">
           Tableau de bord de la sortie
         </h3>
 
@@ -718,7 +715,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
             <div>
               <p
-                className={`text-xs sm:text-sm font-bold leading-snug ${
+                className={`text-sm font-bold font-serif leading-snug ${
                   activeModule === 'participants' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
@@ -762,7 +759,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
             <div>
               <p
-                className={`text-xs sm:text-sm font-bold leading-snug ${
+                className={`text-sm font-bold font-serif leading-snug ${
                   activeModule === 'organisation' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
@@ -806,7 +803,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
             <div>
               <p
-                className={`text-xs sm:text-sm font-bold leading-snug ${
+                className={`text-sm font-bold font-serif leading-snug ${
                   activeModule === 'covoiturage' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
@@ -850,7 +847,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
             <div>
               <p
-                className={`text-xs sm:text-sm font-bold leading-snug ${
+                className={`text-sm font-bold font-serif leading-snug ${
                   activeModule === 'playlist' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
@@ -894,7 +891,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
             <div>
               <p
-                className={`text-xs sm:text-sm font-bold leading-snug ${
+                className={`text-sm font-bold font-serif leading-snug ${
                   activeModule === 'photos' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
@@ -923,7 +920,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
               <ExternalLink className="w-3.5 h-3.5 text-[#6D2932]/65 dark:text-zinc-400" />
             </div>
             <div>
-              <p className="text-xs sm:text-sm font-bold leading-snug text-[#6D2932] dark:text-[#FFF9EB]">
+              <p className="text-sm font-bold font-serif leading-snug text-[#6D2932] dark:text-[#FFF9EB]">
                 Frais / Budget
               </p>
               <p className="text-[11px] font-medium mt-0.5 truncate text-[#27272A]/75 dark:text-zinc-400">
@@ -943,7 +940,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <Users className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
                   Participants & Invités
                 </h4>
               </div>
@@ -1085,24 +1082,6 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                             <Flag className="w-3 h-3" />
                           </button>
                         )}
-                        {!isVirt && uid !== currentUser.id && onBlockUser && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Bloquer ${memberName} ? Ses messages et contenus seront immédiatement masqués pour vous.`
-                                )
-                              ) {
-                                onBlockUser(uid, memberName);
-                              }
-                            }}
-                            title={`Bloquer ${memberName}`}
-                            className="p-1 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer"
-                          >
-                            <Ban className="w-3 h-3" />
-                          </button>
-                        )}
                       </div>
                     </div>
                   );
@@ -1118,7 +1097,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <Package className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
                   Organisation & matériel
                 </h4>
               </div>
@@ -1144,13 +1123,13 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                   return (
                     <div
                       key={t.id}
-                      className={`p-2.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-all ${
+                      className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 flex-nowrap text-xs transition-all ${
                         t.completed
                           ? 'bg-[#E8D8C4]/40 dark:bg-zinc-800/40 border-[#C7B7A3]/40 opacity-80'
                           : 'bg-[#E8D8C4]/35 dark:bg-zinc-900 border-[#C7B7A3]/60 dark:border-zinc-700'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
                         {onToggleCompleteTask && (
                           <button
                             type="button"
@@ -1190,7 +1169,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
                               onClaimTask(t.id);
                             }
                           }}
-                          className="max-w-[190px] px-2.5 py-1.5 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/80 dark:border-zinc-700 text-[11px] font-bold text-[#6D2932] dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-[#6D2932] cursor-pointer"
+                          className="w-[132px] sm:w-[175px] truncate px-2 py-1 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/80 dark:border-zinc-700 text-[11px] font-bold text-[#6D2932] dark:text-amber-200 focus:outline-none focus:ring-2 focus:ring-[#6D2932] cursor-pointer"
                         >
                           <option value="">Personne / À attribuer</option>
                           {safeMembers.map((m) => {
@@ -1234,7 +1213,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <Car className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
                   Covoiturage / Transport
                 </h4>
               </div>
@@ -1513,7 +1492,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <Music className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
                   Playlists de la sortie
                 </h4>
               </div>
@@ -1649,7 +1628,7 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
               <div className="flex items-center gap-2">
                 <ImageIcon className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-sm sm:text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
                   Photos de la sortie ({eventPhotos.length})
                 </h4>
               </div>

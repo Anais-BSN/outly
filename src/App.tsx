@@ -3275,7 +3275,6 @@ export default function App() {
                   }}
                   onOpenExpensesTab={() => setActiveTab('partage_frais')}
                   onReport={(target) => setReportTarget(target)}
-                  onBlockUser={handleBlockUser}
                   onViewImage={(item) => setViewingImage(item)}
                   onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
                 />
@@ -3294,7 +3293,6 @@ export default function App() {
                   onEditMessage={handleEditMessage}
                   onDeleteMessage={handleDeleteMessage}
                   onReport={(target) => setReportTarget(target)}
-                  onBlockUser={handleBlockUser}
                   onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
                   onStartCall={handleStartCall}
                   activeCall={activeCallSession}
@@ -3418,8 +3416,6 @@ export default function App() {
           themePreference: 'light',
         }}
         availableUsers={savedSessions}
-        blockedUsers={blockedUsers}
-        onUnblockUser={handleUnblockUser}
         onSaveProfile={handleSaveProfile}
         onLogout={handleLogout}
         onSwitchUser={handleSwitchUser}
@@ -3497,6 +3493,12 @@ export default function App() {
         onOpenSupport={() => {
           setOpenSupportDirectly(true);
           setIsProfileOpen(true);
+        }}
+        onOpenAdminSite={() => {
+          setIsAdminPage(true);
+          try {
+            window.history.pushState({}, '', '/admin');
+          } catch {}
         }}
       />
 
@@ -3650,9 +3652,6 @@ export default function App() {
             setIsAddGroupMemberOpen(true);
           }}
           onReport={(target) => setReportTarget(target)}
-          blockedUserIds={blockedUserIds}
-          onBlockUser={handleBlockUser}
-          onUnblockUser={handleUnblockUser}
           onViewAvatar={(url, title, subtitle) => setViewingAvatar({ url, title, subtitle })}
         />
       )}
@@ -3673,12 +3672,11 @@ export default function App() {
         onClose={() => setIsHelpGuideOpen(false)}
       />
 
-      {/* Modale de Signalement & Blocage */}
+      {/* Modale de Signalement */}
       <ReportModal
         target={reportTarget}
         currentUser={currentUser}
         onClose={() => setReportTarget(null)}
-        onBlockUser={handleBlockUser}
       />
 
       {/* Avatar Viewer Lightbox Modal */}

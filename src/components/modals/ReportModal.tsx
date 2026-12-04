@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   Flag,
-  Ban,
   CheckCircle2,
   Loader2,
   AlertTriangle,
@@ -23,7 +22,6 @@ interface ReportModalProps {
   target: ReportTarget | null;
   currentUser: UserProfile | null;
   onClose: () => void;
-  onBlockUser?: (userId: string, userName: string) => Promise<void> | void;
 }
 
 const REPORT_REASONS: Array<{ id: ReportReason; label: string; description: string }> = [
@@ -45,11 +43,9 @@ export const ReportModal: React.FC<ReportModalProps> = ({
   target,
   currentUser,
   onClose,
-  onBlockUser,
 }) => {
   const [reason, setReason] = useState<ReportReason>('inappropriate');
   const [comment, setComment] = useState('');
-  const [alsoBlock, setAlsoBlock] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,7 +54,6 @@ export const ReportModal: React.FC<ReportModalProps> = ({
     if (target) {
       setReason('inappropriate');
       setComment('');
-      setAlsoBlock(false);
       setSubmitting(false);
       setSubmitted(false);
       setErrorMsg(null);
@@ -66,12 +61,6 @@ export const ReportModal: React.FC<ReportModalProps> = ({
   }, [target]);
 
   if (!target || !currentUser) return null;
-
-  const canBlockTargetUser =
-    Boolean(onBlockUser) &&
-    Boolean(target.targetUserId) &&
-    target.targetUserId !== currentUser.id &&
-    !String(target.targetUserId).startsWith('user-virt-');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,10 +80,6 @@ export const ReportModal: React.FC<ReportModalProps> = ({
         reason,
         comment: comment.trim(),
       });
-
-      if (alsoBlock && canBlockTargetUser && target.targetUserId && onBlockUser) {
-        await onBlockUser(target.targetUserId, target.targetUserName || 'Utilisateur');
-      }
 
       setSubmitted(true);
     } catch (err: any) {
@@ -156,7 +141,6 @@ export const ReportModal: React.FC<ReportModalProps> = ({
             </h4>
             <p className="text-xs text-[#27272A]/80 dark:text-zinc-300 leading-relaxed">
               Merci pour votre vigilance. Notre équipe de modération examinera ce signalement rapidement.
-              {alsoBlock && ' Les contenus de cet utilisateur sont désormais masqués pour vous.'}
             </p>
             <button
               type="button"
@@ -206,9 +190,9 @@ export const ReportModal: React.FC<ReportModalProps> = ({
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                Précisions (facultatif)
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-[#6D2932] dark:text-amber-200">
+                Précisions
               </label>
               <textarea
                 value={comment}
@@ -219,26 +203,6 @@ export const ReportModal: React.FC<ReportModalProps> = ({
                 className="w-full px-3 py-2 rounded-xl bg-[#E8D8C4]/55 dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB] focus:outline-none focus:ring-2 focus:ring-[#6D2932]"
               />
             </div>
-
-            {canBlockTargetUser && (
-              <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-red-50/80 dark:bg-red-950/25 border border-red-200 dark:border-red-900/40 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={alsoBlock}
-                  onChange={(e) => setAlsoBlock(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded accent-[#6D2932] cursor-pointer"
-                />
-                <div className="text-xs">
-                  <span className="font-bold text-red-700 dark:text-red-300 flex items-center gap-1">
-                    <Ban className="w-3.5 h-3.5" />
-                    <span>Bloquer aussi {target.targetUserName || 'cet utilisateur'}</span>
-                  </span>
-                  <span className="text-[11px] text-red-600/80 dark:text-red-300/75 block mt-0.5">
-                    Ses messages et contenus seront masqués immédiatement pour vous.
-                  </span>
-                </div>
-              </label>
-            )}
 
             {errorMsg && (
               <div className="p-2.5 rounded-xl bg-red-100 dark:bg-red-950/50 border border-red-300 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-1.5">

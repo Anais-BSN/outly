@@ -992,6 +992,36 @@ export const api = {
     });
   },
 
+  async warnAdminReport(
+    userId: string,
+    reportId: string,
+    message: string
+  ): Promise<{ success: boolean; report: any; emailSent?: boolean }> {
+    return request(`/admin/reports/${encodeURIComponent(reportId)}/warn?userId=${encodeURIComponent(userId)}`, {
+      method: 'POST',
+      headers: {
+        'x-user-id': userId,
+      },
+      body: JSON.stringify({ userId, message }),
+    });
+  },
+
+  async deleteAdminReportUser(
+    userId: string,
+    reportId: string
+  ): Promise<{ success: boolean; report: any; deletedUserId?: string }> {
+    return request(
+      `/admin/reports/${encodeURIComponent(reportId)}/delete-user?userId=${encodeURIComponent(userId)}`,
+      {
+        method: 'POST',
+        headers: {
+          'x-user-id': userId,
+        },
+        body: JSON.stringify({ userId }),
+      }
+    );
+  },
+
   // 17b. Messagerie Support (Contact & Aide <-> AdminSite)
   async getSupportMessages(userId: string): Promise<any[]> {
     const res = await request<any[]>(`/support/messages?userId=${encodeURIComponent(userId)}`, {

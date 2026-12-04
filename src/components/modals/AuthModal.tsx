@@ -682,16 +682,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             </div>
 
-            {/* Date de naissance (Conformité RGPD et Majorité Numérique) */}
+            {/* Date de naissance */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB]">
-                  Date de naissance *
-                </label>
-                <span className="text-[10px] text-[#27272A]/60 dark:text-zinc-400">
-                  Majorité numérique requise
-                </span>
-              </div>
+              <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
+                Date de naissance *
+              </label>
               <div className="relative">
                 <input
                   type="date"
@@ -739,14 +734,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   >
                     Je confirme avoir l'accord de mes parents ou représentants légaux pour créer un compte et accepter le traitement de mes données.
                   </label>
-                </div>
-              )}
-
-              {/* Cas 3: 15 ans ou plus (Majorité numérique autonome) */}
-              {userAge !== null && userAge >= 15 && (
-                <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium animate-fade-in">
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  <span>Majorité numérique vérifiée ({userAge} ans)</span>
                 </div>
               )}
             </div>

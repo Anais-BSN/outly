@@ -360,6 +360,9 @@ CREATE TABLE IF NOT EXISTS reports (
     reason VARCHAR(100) NOT NULL,
     comment TEXT DEFAULT '',
     status VARCHAR(50) DEFAULT 'pending',
+    action_taken VARCHAR(50),
+    action_at TIMESTAMPTZ,
+    warning_message TEXT DEFAULT '',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );

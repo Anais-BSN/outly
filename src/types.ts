@@ -249,7 +249,19 @@ export interface DebtSettlement {
   updatedAt?: string;
 }
 
-export type NotificationType = 'reminder' | 'invite' | 'chat' | 'expense' | 'poll' | 'task' | 'rsvp' | 'group' | 'friend' | 'support';
+export type NotificationType =
+  | 'reminder'
+  | 'invite'
+  | 'chat'
+  | 'expense'
+  | 'poll'
+  | 'task'
+  | 'rsvp'
+  | 'group'
+  | 'friend'
+  | 'support'
+  | 'support_admin'
+  | 'warning';
 
 export interface AppNotification {
   id: string;
@@ -291,6 +303,8 @@ export type ReportTargetType = 'event' | 'message' | 'photo' | 'user';
 export type ReportReason = 'inappropriate' | 'harassment' | 'spam' | 'fake_profile' | 'other';
 export type ReportStatus = 'pending' | 'resolved' | 'ignored';
 
+export type ReportActionTaken = 'warned' | 'user_deleted' | null;
+
 export interface ModerationReport {
   id: string;
   reporterId: string;
@@ -298,11 +312,18 @@ export interface ModerationReport {
   targetType: ReportTargetType;
   targetId: string;
   targetUserId?: string | null;
+  targetUserName?: string | null;
+  targetUserHandle?: string | null;
+  targetUserEmail?: string | null;
+  targetUserExists?: boolean;
   targetLabel?: string;
   groupId?: string | null;
   reason: ReportReason;
   comment?: string;
   status: ReportStatus;
+  actionTaken?: ReportActionTaken;
+  actionAt?: string | null;
+  warningMessage?: string | null;
   createdAt: string;
   updatedAt?: string;
 }

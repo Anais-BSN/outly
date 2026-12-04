@@ -12,6 +12,7 @@ import {
   MessageSquare,
   CheckSquare,
   Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { AppNotification, Group } from '../../types';
 import { formatRelativeTime } from '../../utils/formatters';
@@ -27,6 +28,7 @@ interface NotificationsModalProps {
   onSelectGroupFromNotif: (groupId: string) => void;
   onOpenAddFriends?: () => void;
   onOpenSupport?: () => void;
+  onOpenAdminSite?: () => void;
 }
 
 interface NotificationItemProps {
@@ -37,6 +39,7 @@ interface NotificationItemProps {
   onSelectGroupFromNotif: (groupId: string) => void;
   onOpenAddFriends?: () => void;
   onOpenSupport?: () => void;
+  onOpenAdminSite?: () => void;
   onClose: () => void;
 }
 
@@ -48,6 +51,7 @@ const NotificationItem = React.memo<NotificationItemProps>(({
   onSelectGroupFromNotif,
   onOpenAddFriends,
   onOpenSupport,
+  onOpenAdminSite,
   onClose,
 }) => {
   const isFriendRequest =
@@ -72,7 +76,10 @@ const NotificationItem = React.memo<NotificationItemProps>(({
       case 'chat':
         return <MessageSquare className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />;
       case 'support':
+      case 'support_admin':
         return <MessageSquare className="w-5 h-5 text-[#6D2932] dark:text-amber-300" />;
+      case 'warning':
+        return <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400" />;
       case 'task':
         return <CheckSquare className="w-5 h-5 text-teal-600 dark:text-teal-400" />;
       case 'rsvp':
@@ -89,7 +96,10 @@ const NotificationItem = React.memo<NotificationItemProps>(({
         if (!notif.read && onMarkAsRead) {
           onMarkAsRead(notif.id);
         }
-        if (notif.type === 'support' && onOpenSupport) {
+        if (notif.type === 'support_admin' && onOpenAdminSite) {
+          onClose();
+          onOpenAdminSite();
+        } else if ((notif.type === 'support' || notif.type === 'warning') && onOpenSupport) {
           onClose();
           onOpenSupport();
         } else if (isFriendRequest && onOpenAddFriends) {
@@ -177,6 +187,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
   onSelectGroupFromNotif,
   onOpenAddFriends,
   onOpenSupport,
+  onOpenAdminSite,
 }) => {
   if (!isOpen) return null;
 
@@ -269,6 +280,7 @@ export const NotificationsModal: React.FC<NotificationsModalProps> = ({
                   onSelectGroupFromNotif={onSelectGroupFromNotif}
                   onOpenAddFriends={onOpenAddFriends}
                   onOpenSupport={onOpenSupport}
+                  onOpenAdminSite={onOpenAdminSite}
                   onClose={onClose}
                 />
               );

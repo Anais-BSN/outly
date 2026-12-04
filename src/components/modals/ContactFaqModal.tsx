@@ -6,15 +6,13 @@ import {
   ChevronDown,
   ChevronUp,
   MessageCircleQuestion,
-  Ban,
-  UserCheck,
   MessageSquare,
   ArrowLeft,
   Send,
   ShieldCheck,
   Loader2,
 } from 'lucide-react';
-import { BlockedUser, SupportMessage, UserProfile } from '../../types';
+import { SupportMessage, UserProfile } from '../../types';
 import { api } from '../../services/api';
 import { realtimeService } from '../../services/realtime';
 import { formatDateTime } from '../../utils/formatters';
@@ -24,8 +22,6 @@ interface ContactFaqModalProps {
   onClose: () => void;
   currentUser?: UserProfile | null;
   initialMode?: 'faq' | 'messages';
-  blockedUsers?: BlockedUser[];
-  onUnblockUser?: (blockedId: string) => void;
 }
 
 const OFFICIAL_EMAIL = 'boisson.ana@gmail.com';
@@ -33,27 +29,27 @@ const OFFICIAL_EMAIL = 'boisson.ana@gmail.com';
 const FAQ_ITEMS = [
   {
     q: 'Comment inviter des amis avec ou sans compte ?',
-    a: "Pour inviter un ami ayant un compte Outlys, cliquez sur « Inviter » dans votre groupe pour partager le lien d'invitation ou rechercher son @pseudo. Si un proche n'a pas de compte, ouvrez une sortie dans l'Agenda puis utilisez « Ajouter un invité sans compte » : vous pouvez soit entrer son prénom manuellement, soit lui envoyer un lien RSVP public pour qu'il réponde en un clic.",
+    a: "Si votre ami a déjà un compte, cliquez sur « Inviter » dans votre groupe pour lui envoyer le lien ou cherchez son @pseudo. S'il n'a pas de compte, ouvrez votre sortie et cliquez sur « Ajouter un invité sans compte » : vous pouvez soit noter son prénom, soit lui envoyer un lien pour qu'il réponde en un clic.",
   },
   {
     q: 'Comment fonctionne le partage des frais ?',
-    a: "Dans l'onglet Partage des frais, ajoutez chaque dépense en indiquant qui a payé et qui participe (y compris les invités sans compte). Outlys tient compte du nombre de parts défini sur chaque profil et calcule automatiquement qui doit combien à qui pour équilibrer les comptes en un minimum de virements.",
+    a: "Dans l'onglet Frais, ajoutez chaque dépense en indiquant qui a payé et qui participe (y compris les invités sans compte). Outlys fait les calculs automatiquement et vous indique qui doit rembourser qui.",
   },
   {
     q: 'Mes groupes et mes photos sont-ils vraiment privés ?',
-    a: "Oui. Seuls les membres invités dans votre groupe peuvent voir les discussions, les dépenses, les tâches et la galerie. Si vous partagez un lien RSVP public pour un événement, celui-ci affiche uniquement le titre, la date et le lieu de la sortie. Outlys n'affiche aucune publicité et ne revend jamais vos données.",
+    a: "Oui. Seuls les membres de votre groupe peuvent voir vos discussions, vos frais et vos photos. Si vous partagez un lien d'invitation à quelqu'un sans compte, il voit uniquement le titre, la date et le lieu de la sortie. Outlys n'affiche aucune pub et ne revend jamais vos données.",
   },
   {
     q: 'Pourquoi dois-je vérifier mon adresse e-mail ?',
-    a: "La vérification d'e-mail lors de la création d'un nouveau compte protège vos groupes contre les faux profils et garantit que vous pourrez recevoir vos invitations, rappels de sorties ou réinitialiser votre mot de passe en toute sécurité.",
+    a: "Cela évite les faux profils et garantit que vous recevrez bien vos rappels de sorties, ou que vous pourrez changer votre mot de passe en cas d'oubli.",
   },
   {
-    q: 'Comment signaler un contenu ou bloquer quelqu’un ?',
-    a: "Un bouton « Signaler » est accessible directement sur chaque événement, message du chat (menu contextuel), photo de la galerie et profil membre. Vous pouvez également choisir « Bloquer cet utilisateur » pour masquer immédiatement tous ses messages et contenus dans votre espace.",
+    q: 'Comment signaler un contenu ou un membre ?',
+    a: "Un bouton « Signaler » est disponible sur chaque sortie, message, photo et profil. Si quelque chose pose problème, cliquez dessus pour nous prévenir.",
   },
   {
     q: 'Comment supprimer mon compte et toutes mes données ?',
-    a: `Rendez-vous dans « Mon profil », puis tout en bas dans la zone « Suppression du compte ». L'effacement est immédiat et définitif. Pour toute autre demande liée au RGPD, vous pouvez nous écrire depuis la messagerie intégrée ou à ${OFFICIAL_EMAIL}.`,
+    a: "Rendez-vous dans « Mon profil », puis tout en bas dans la zone « Suppression du compte ». L'effacement est immédiat et définitif.",
   },
 ];
 
@@ -62,8 +58,6 @@ export const ContactFaqModal: React.FC<ContactFaqModalProps> = ({
   onClose,
   currentUser,
   initialMode = 'faq',
-  blockedUsers = [],
-  onUnblockUser,
 }) => {
   const [mode, setMode] = useState<'faq' | 'messages'>(initialMode);
   const [openIndex, setOpenIndex] = useState<number | null>(0);
@@ -416,36 +410,6 @@ export const ContactFaqModal: React.FC<ContactFaqModalProps> = ({
                 })}
               </div>
             </div>
-
-            {/* Utilisateurs bloqués (si présents) */}
-            {blockedUsers.length > 0 && onUnblockUser && (
-              <div className="p-3.5 rounded-2xl bg-[#E8D8C4]/40 dark:bg-zinc-900/70 border border-[#C7B7A3]/60 dark:border-zinc-800 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-[#6D2932] dark:text-amber-200">
-                  <Ban className="w-3.5 h-3.5" />
-                  <span>Utilisateurs bloqués ({blockedUsers.length})</span>
-                </div>
-                <div className="space-y-1.5">
-                  {blockedUsers.map((b) => (
-                    <div
-                      key={b.blockedId}
-                      className="flex items-center justify-between gap-2 p-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-800 border border-[#C7B7A3]/50 dark:border-zinc-700 text-xs"
-                    >
-                      <span className="font-semibold text-[#27272A] dark:text-[#FFF9EB] truncate">
-                        {b.blockedName || 'Utilisateur'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onUnblockUser(b.blockedId)}
-                        className="px-2.5 py-1 rounded-lg bg-[#E8D8C4] dark:bg-zinc-700 text-[#6D2932] dark:text-amber-200 text-[11px] font-bold hover:bg-[#C7B7A3] transition-colors cursor-pointer flex items-center gap-1 shrink-0"
-                      >
-                        <UserCheck className="w-3 h-3" />
-                        <span>Débloquer</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
             {/* Footer */}
             <div className="pt-2 border-t border-[#C7B7A3]/40 dark:border-zinc-800 flex justify-end">

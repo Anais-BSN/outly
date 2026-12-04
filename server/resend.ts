@@ -521,4 +521,98 @@ export const emailService = {
       return { success: false, error: error.message };
     }
   },
+
+  /**
+   * Envoi d'un e-mail d'avertissement de modération
+   */
+  async sendModerationWarning({
+    toEmail,
+    userName,
+    warningMessage,
+  }: {
+    toEmail: string;
+    userName?: string;
+    warningMessage: string;
+  }) {
+    const appUrl = getCleanAppUrl();
+    const subject = 'Avertissement de modération - Outlys';
+    const escapeHtml = (value: string) =>
+      value
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    const safeMessageHtml = escapeHtml(warningMessage).replace(/\n/g, '<br />');
+    const safeUserName = userName ? escapeHtml(userName) : '';
+
+    const htmlContent = `
+      <!DOCTYPE html>
+      <html lang="fr">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>${subject}</title>
+      </head>
+      <body style="margin: 0; padding: 0; background-color: #FAF8F5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="background-color: #FAF8F5; padding: 40px 16px;">
+          <tr>
+            <td align="center">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%" style="max-width: 560px; background-color: #FDFBF7; border: 1px solid #EBE3DA; border-radius: 24px; box-shadow: 0 4px 20px rgba(93, 13, 24, 0.05); overflow: hidden; padding: 36px 28px;">
+                <tr>
+                  <td align="center" style="padding-bottom: 20px;">
+                    <h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 30px; font-weight: bold; color: #5D0D18;">Outlys</h1>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 16px;">
+                    <h2 style="margin: 0; font-size: 19px; font-weight: bold; color: #5D0D18;">Message de la modération Outlys</h2>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding-bottom: 20px; font-size: 15px; line-height: 1.6; color: #27272A;">
+                    <p style="margin: 0 0 14px 0;">Bonjour${safeUserName ? ` <strong>${safeUserName}</strong>` : ''},</p>
+                    <div style="padding: 16px; background-color: #FFF9EB; border: 1px solid #C7B7A3; border-radius: 16px; color: #27272A; font-size: 14px; line-height: 1.6;">
+                      ${safeMessageHtml}
+                    </div>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="padding-bottom: 24px;">
+                    <a href="${appUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 12px 28px; color: #FFFFFF; font-size: 14px; font-weight: bold; text-decoration: none; border-radius: 50px; background-color: #5D0D18;">
+                      Ouvrir Outlys
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td align="center" style="border-top: 1px solid #EBE3DA; padding-top: 18px;">
+                    <p style="margin: 0; font-size: 12px; color: #8C827A;">Vous pouvez également retrouver ce message dans votre rubrique Profil → Contact & Aide.</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `;
+
+    if (!resend) {
+      console.log(`[Resend SIMULATION] Avertissement de modération envoyé à ${toEmail}`);
+      return { success: true, simulated: true, id: `sim-${Date.now()}` };
+    }
+
+    try {
+      const data = await resend.emails.send({
+        from: 'Outlys <invitation@outlys.fr>',
+        to: toEmail,
+        subject,
+        html: htmlContent,
+      });
+      return { success: true, data };
+    } catch (error: any) {
+      console.error("Erreur lors de l'envoi de l'avertissement Resend:", error);
+      return { success: false, error: error.message };
+    }
+  },
 };
