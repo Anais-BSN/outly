@@ -203,6 +203,26 @@ CREATE TABLE IF NOT EXISTS event_links (
 CREATE INDEX IF NOT EXISTS idx_event_links_event_id ON event_links(event_id);
 
 -- ====================================================================
+-- 8e. Table: event_schedule_items (Planning & horaires par événement)
+-- ====================================================================
+CREATE TABLE IF NOT EXISTS event_schedule_items (
+    id VARCHAR(100) PRIMARY KEY,
+    event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+    group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
+    title VARCHAR(255) NOT NULL,
+    item_date VARCHAR(20) DEFAULT '',
+    item_time VARCHAR(10) DEFAULT '',
+    location VARCHAR(255) DEFAULT '',
+    note TEXT DEFAULT '',
+    added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
+    added_by_name VARCHAR(255) DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_schedule_items_event_id ON event_schedule_items(event_id);
+
+-- ====================================================================
 -- 9. Table: event_rsvps (Réponses de présence aux événements)
 -- ====================================================================
 CREATE TABLE IF NOT EXISTS event_rsvps (

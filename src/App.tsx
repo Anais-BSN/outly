@@ -74,7 +74,6 @@ import {
   UserProfile,
   Group,
   EventItem,
-  EventLinkCategory,
   ChatMessage,
   Poll,
   PollOption,
@@ -780,11 +779,11 @@ export default function App() {
             );
           }
           break;
-        case 'event:links_updated':
-          if (event.data?.eventId && Array.isArray(event.data?.links)) {
+        case 'event:schedule_updated':
+          if (event.data?.eventId && Array.isArray(event.data?.scheduleItems)) {
             setEvents((prev) =>
               prev.map((e) =>
-                e.id === event.data.eventId ? { ...e, links: event.data.links } : e
+                e.id === event.data.eventId ? { ...e, scheduleItems: event.data.scheduleItems } : e
               )
             );
           }
@@ -1546,28 +1545,41 @@ export default function App() {
     }
   };
 
-  const handleAddLink = async (
+  const handleAddScheduleItem = async (
     eventId: string,
-    data: { title: string; category: EventLinkCategory; url: string }
+    data: { title: string; date?: string; time?: string; location?: string; note?: string }
   ) => {
     if (!currentUser) return;
-    const res = await api.addEventLink(eventId, {
+    const res = await api.addEventScheduleItem(eventId, {
       ...data,
       addedById: currentUser.id,
       addedByName: currentUser.name || currentUser.firstName || 'Membre',
     });
-    if (Array.isArray(res.links)) {
+    if (Array.isArray(res.scheduleItems)) {
       setEvents((prev) =>
-        prev.map((e) => (e.id === eventId ? { ...e, links: res.links } : e))
+        prev.map((e) => (e.id === eventId ? { ...e, scheduleItems: res.scheduleItems } : e))
       );
     }
   };
 
-  const handleDeleteLink = async (eventId: string, linkId: string) => {
-    const res = await api.deleteEventLink(eventId, linkId);
-    if (Array.isArray(res.links)) {
+  const handleUpdateScheduleItem = async (
+    eventId: string,
+    itemId: string,
+    data: { title: string; date?: string; time?: string; location?: string; note?: string }
+  ) => {
+    const res = await api.updateEventScheduleItem(eventId, itemId, data);
+    if (Array.isArray(res.scheduleItems)) {
       setEvents((prev) =>
-        prev.map((e) => (e.id === eventId ? { ...e, links: res.links } : e))
+        prev.map((e) => (e.id === eventId ? { ...e, scheduleItems: res.scheduleItems } : e))
+      );
+    }
+  };
+
+  const handleDeleteScheduleItem = async (eventId: string, itemId: string) => {
+    const res = await api.deleteEventScheduleItem(eventId, itemId);
+    if (Array.isArray(res.scheduleItems)) {
+      setEvents((prev) =>
+        prev.map((e) => (e.id === eventId ? { ...e, scheduleItems: res.scheduleItems } : e))
       );
     }
   };
@@ -3302,8 +3314,9 @@ export default function App() {
                   onDeleteCarpool={handleDeleteCarpool}
                   onAddPlaylist={handleAddPlaylist}
                   onDeletePlaylist={handleDeletePlaylist}
-                  onAddLink={handleAddLink}
-                  onDeleteLink={handleDeleteLink}
+                  onAddScheduleItem={handleAddScheduleItem}
+                  onUpdateScheduleItem={handleUpdateScheduleItem}
+                  onDeleteScheduleItem={handleDeleteScheduleItem}
                   onAddEventGuest={handleAddEventGuest}
                   onEventTokenGenerated={handleEventTokenGenerated}
                   onUploadEventPhoto={(imageUrl, eventId, caption) =>
@@ -3577,9 +3590,9 @@ export default function App() {
               ? duplicatingEvent.playlists.length
               : 0
           }
-          duplicateLinksCount={
-            duplicatingEvent && Array.isArray(duplicatingEvent.links)
-              ? duplicatingEvent.links.length
+          duplicateScheduleCount={
+            duplicatingEvent && Array.isArray(duplicatingEvent.scheduleItems)
+              ? duplicatingEvent.scheduleItems.length
               : 0
           }
           initialDate={initialEventDate}

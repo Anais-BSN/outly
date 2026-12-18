@@ -158,19 +158,22 @@ const ensureLot70ASchema = () => {
         `);
         await query(`CREATE INDEX IF NOT EXISTS idx_event_playlists_event_id ON event_playlists(event_id);`);
         await query(`
-          CREATE TABLE IF NOT EXISTS event_links (
+          CREATE TABLE IF NOT EXISTS event_schedule_items (
             id VARCHAR(100) PRIMARY KEY,
             event_id VARCHAR(100) NOT NULL REFERENCES events(id) ON DELETE CASCADE,
             group_id VARCHAR(100) REFERENCES groups(id) ON DELETE CASCADE,
             title VARCHAR(255) NOT NULL,
-            category VARCHAR(50) DEFAULT 'autre',
-            url TEXT NOT NULL,
+            item_date VARCHAR(20) DEFAULT '',
+            item_time VARCHAR(10) DEFAULT '',
+            location VARCHAR(255) DEFAULT '',
+            note TEXT DEFAULT '',
             added_by_id VARCHAR(100) REFERENCES users(id) ON DELETE SET NULL,
             added_by_name VARCHAR(255) DEFAULT '',
-            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+            updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
           );
         `);
-        await query(`CREATE INDEX IF NOT EXISTS idx_event_links_event_id ON event_links(event_id);`);
+        await query(`CREATE INDEX IF NOT EXISTS idx_event_schedule_items_event_id ON event_schedule_items(event_id);`);
       } catch (err) {
         console.error('Lot 70A schema migration warning:', err);
       }
@@ -2698,15 +2701,15 @@ apiRouter.get('/events', async (req: Request, res: Response) => {
 
     const eventsRes = await query(sql, params);
 
-    // Charger RSVP, covoiturages, playlists et réservations/liens pour les événements concernés
+    // Charger RSVP, covoiturages, playlists et planning/horaires pour les événements concernés
     let rsvpRes = { rows: [] as any[] };
     let carpoolsRes = { rows: [] as any[] };
     let playlistsRes = { rows: [] as any[] };
-    let linksRes = { rows: [] as any[] };
+    let scheduleRes = { rows: [] as any[] };
 
     if (eventsRes.rows.length > 0) {
       const eventIds = eventsRes.rows.map((ev) => ev.id);
-      const [rRes, cRes, pRes, lRes] = await Promise.all([
+      const [rRes, cRes, pRes, sRes] = await Promise.all([
         query(
           `SELECT event_id as "eventId", user_id as "userId", status FROM event_rsvps WHERE event_id = ANY($1)`,
           [eventIds]
@@ -2731,18 +2734,25 @@ apiRouter.get('/events', async (req: Request, res: Response) => {
           [eventIds]
         ).catch(() => ({ rows: [] as any[] })),
         query(
-          `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
-                  added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
-           FROM event_links
+          `SELECT id, event_id as "eventId", group_id as "groupId", title,
+                  item_date as "date", item_time as "time", location, note,
+                  added_by_id as "addedById", added_by_name as "addedByName",
+                  created_at as "createdAt", updated_at as "updatedAt"
+           FROM event_schedule_items
            WHERE event_id = ANY($1)
-           ORDER BY created_at ASC`,
+           ORDER BY
+             CASE WHEN COALESCE(TRIM(item_date), '') = '' THEN 1 ELSE 0 END ASC,
+             item_date ASC,
+             CASE WHEN COALESCE(TRIM(item_time), '') = '' THEN 1 ELSE 0 END ASC,
+             item_time ASC,
+             created_at ASC`,
           [eventIds]
         ).catch(() => ({ rows: [] as any[] })),
       ]);
       rsvpRes = rRes;
       carpoolsRes = cRes;
       playlistsRes = pRes;
-      linksRes = lRes;
+      scheduleRes = sRes;
     }
 
     const rsvpByEvent: Record<string, Record<string, string>> = {};
@@ -2771,13 +2781,17 @@ apiRouter.get('/events', async (req: Request, res: Response) => {
       });
     }
 
-    const linksByEvent: Record<string, any[]> = {};
-    for (const l of linksRes.rows) {
-      if (!linksByEvent[l.eventId]) linksByEvent[l.eventId] = [];
-      linksByEvent[l.eventId].push({
-        ...l,
-        category: l.category || 'autre',
-        createdAt: toIsoDateString(l.createdAt) || new Date().toISOString(),
+    const scheduleByEvent: Record<string, any[]> = {};
+    for (const s of scheduleRes.rows) {
+      if (!scheduleByEvent[s.eventId]) scheduleByEvent[s.eventId] = [];
+      scheduleByEvent[s.eventId].push({
+        ...s,
+        date: s.date || '',
+        time: s.time || '',
+        location: s.location || '',
+        note: s.note || '',
+        createdAt: toIsoDateString(s.createdAt) || new Date().toISOString(),
+        updatedAt: toIsoDateString(s.updatedAt) || undefined,
       });
     }
 
@@ -2789,7 +2803,7 @@ apiRouter.get('/events', async (req: Request, res: Response) => {
       rsvp: rsvpByEvent[ev.id] || {},
       carpools: carpoolsByEvent[ev.id] || [],
       playlists: playlistsByEvent[ev.id] || [],
-      links: linksByEvent[ev.id] || [],
+      scheduleItems: scheduleByEvent[ev.id] || [],
     }));
 
     res.json(fullEvents);
@@ -2868,10 +2882,10 @@ apiRouter.post('/events', async (req: Request, res: Response) => {
       );
     }
 
-    // Duplication optionnelle du matériel (tâches logistiques), des playlists et des réservations/liens
+    // Duplication optionnelle du matériel (tâches logistiques), des playlists et des étapes de planning
     const copiedTasks: any[] = [];
     const copiedPlaylists: any[] = [];
-    const copiedLinks: any[] = [];
+    const copiedScheduleItems: any[] = [];
 
     if (duplicateFromEventId && typeof duplicateFromEventId === 'string') {
       const sourceTasksRes = await query(
@@ -2933,27 +2947,97 @@ apiRouter.post('/events', async (req: Request, res: Response) => {
         });
       }
 
-      const sourceLinksRes = await query(
-        `SELECT title, category, url, added_by_name FROM event_links WHERE event_id = $1 ORDER BY created_at ASC`,
+      const extractIsoDatePart = (val: any): string => {
+        const iso = toIsoDateString(val);
+        if (iso && iso.length >= 10) return iso.slice(0, 10);
+        const s = String(val || '').trim();
+        return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : '';
+      };
+
+      const shiftYmdByDays = (ymd: string, deltaDays: number): string => {
+        const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return ymd;
+        const dt = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays));
+        const y = dt.getUTCFullYear();
+        const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+        const d = String(dt.getUTCDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+      };
+
+      const ymdToUtcDay = (ymd: string): number | null => {
+        const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return null;
+        return Math.floor(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])) / 86400000);
+      };
+
+      const sourceEventRes = await query(
+        `SELECT start_datetime FROM events WHERE id = $1 LIMIT 1`,
         [duplicateFromEventId]
       ).catch(() => ({ rows: [] as any[] }));
-      for (let i = 0; i < sourceLinksRes.rows.length; i++) {
-        const srcLink = sourceLinksRes.rows[i];
-        const newLinkId = `lnk-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+      const sourceStartYmd = extractIsoDatePart(sourceEventRes.rows[0]?.start_datetime);
+      const newStartYmd = extractIsoDatePart(normalizedStart);
+      const sourceBaseDay = sourceStartYmd ? ymdToUtcDay(sourceStartYmd) : null;
+
+      const sourceScheduleRes = await query(
+        `SELECT title, item_date, item_time, location, note, added_by_name
+         FROM event_schedule_items
+         WHERE event_id = $1
+         ORDER BY
+           CASE WHEN COALESCE(TRIM(item_date), '') = '' THEN 1 ELSE 0 END ASC,
+           item_date ASC,
+           CASE WHEN COALESCE(TRIM(item_time), '') = '' THEN 1 ELSE 0 END ASC,
+           item_time ASC,
+           created_at ASC`,
+        [duplicateFromEventId]
+      ).catch(() => ({ rows: [] as any[] }));
+
+      for (let i = 0; i < sourceScheduleRes.rows.length; i++) {
+        const srcItem = sourceScheduleRes.rows[i];
+        const newItemId = `sch-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`;
+        const srcItemYmd = extractIsoDatePart(srcItem.item_date);
+
+        let targetItemDate = srcItemYmd;
+        if (srcItemYmd && newStartYmd) {
+          const itemDay = ymdToUtcDay(srcItemYmd);
+          if (sourceBaseDay !== null && itemDay !== null) {
+            targetItemDate = shiftYmdByDays(newStartYmd, itemDay - sourceBaseDay);
+          } else {
+            targetItemDate = newStartYmd;
+          }
+        } else if (!srcItemYmd && newStartYmd) {
+          targetItemDate = '';
+        }
+
         await query(
-          `INSERT INTO event_links (id, event_id, group_id, title, category, url, added_by_id, added_by_name, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
-          [newLinkId, eventId, groupId, srcLink.title, srcLink.category || 'autre', srcLink.url, organizerId, srcLink.added_by_name || '']
+          `INSERT INTO event_schedule_items (
+             id, event_id, group_id, title, item_date, item_time, location, note,
+             added_by_id, added_by_name, created_at, updated_at
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())`,
+          [
+            newItemId,
+            eventId,
+            groupId,
+            srcItem.title,
+            targetItemDate,
+            srcItem.item_time || '',
+            srcItem.location || '',
+            srcItem.note || '',
+            organizerId,
+            srcItem.added_by_name || '',
+          ]
         );
-        copiedLinks.push({
-          id: newLinkId,
+        copiedScheduleItems.push({
+          id: newItemId,
           eventId,
           groupId,
-          title: srcLink.title,
-          category: srcLink.category || 'autre',
-          url: srcLink.url,
+          title: srcItem.title,
+          date: targetItemDate,
+          time: srcItem.item_time || '',
+          location: srcItem.location || '',
+          note: srcItem.note || '',
           addedById: organizerId,
-          addedByName: srcLink.added_by_name || '',
+          addedByName: srcItem.added_by_name || '',
           createdAt: new Date().toISOString(),
         });
       }
@@ -2980,7 +3064,7 @@ apiRouter.post('/events', async (req: Request, res: Response) => {
       rsvp: initialRsvp,
       carpools: [],
       playlists: copiedPlaylists,
-      links: copiedLinks,
+      scheduleItems: copiedScheduleItems,
       copiedTasks,
     };
 
@@ -3050,8 +3134,8 @@ apiRouter.put('/events/:id', async (req: Request, res: Response) => {
 
     const ev = result.rows[0];
 
-    // Récupérer l'organisateur, RSVPs, covoiturages, playlists et réservations/liens
-    const [userRes, rsvpRes, carpoolsRes, playlistsRes, linksRes] = await Promise.all([
+    // Récupérer l'organisateur, RSVPs, covoiturages, playlists et planning/horaires
+    const [userRes, rsvpRes, carpoolsRes, playlistsRes, scheduleRes] = await Promise.all([
       query(`SELECT name, avatar FROM users WHERE id = $1`, [ev.organizer_id]),
       query(`SELECT user_id as "userId", status FROM event_rsvps WHERE event_id = $1`, [id]),
       query(
@@ -3070,9 +3154,18 @@ apiRouter.put('/events/:id', async (req: Request, res: Response) => {
         [id]
       ).catch(() => ({ rows: [] as any[] })),
       query(
-        `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
-                added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
-         FROM event_links WHERE event_id = $1 ORDER BY created_at ASC`,
+        `SELECT id, event_id as "eventId", group_id as "groupId", title,
+                item_date as "date", item_time as "time", location, note,
+                added_by_id as "addedById", added_by_name as "addedByName",
+                created_at as "createdAt", updated_at as "updatedAt"
+         FROM event_schedule_items
+         WHERE event_id = $1
+         ORDER BY
+           CASE WHEN COALESCE(TRIM(item_date), '') = '' THEN 1 ELSE 0 END ASC,
+           item_date ASC,
+           CASE WHEN COALESCE(TRIM(item_time), '') = '' THEN 1 ELSE 0 END ASC,
+           item_time ASC,
+           created_at ASC`,
         [id]
       ).catch(() => ({ rows: [] as any[] })),
     ]);
@@ -3109,10 +3202,14 @@ apiRouter.put('/events/:id', async (req: Request, res: Response) => {
         ...p,
         createdAt: toIsoDateString(p.createdAt) || new Date().toISOString(),
       })),
-      links: linksRes.rows.map((l) => ({
-        ...l,
-        category: l.category || 'autre',
-        createdAt: toIsoDateString(l.createdAt) || new Date().toISOString(),
+      scheduleItems: scheduleRes.rows.map((s) => ({
+        ...s,
+        date: s.date || '',
+        time: s.time || '',
+        location: s.location || '',
+        note: s.note || '',
+        createdAt: toIsoDateString(s.createdAt) || new Date().toISOString(),
+        updatedAt: toIsoDateString(s.updatedAt) || undefined,
       })),
     };
 
@@ -3455,42 +3552,67 @@ apiRouter.delete('/events/:id/playlists/:playlistId', async (req: Request, res: 
   }
 });
 
-// Helper interne pour charger les réservations & liens d'un événement
-const fetchEventLinks = async (eventId: string) => {
+// Helper interne pour charger les étapes Planning & horaires d'un événement
+const fetchEventScheduleItems = async (eventId: string) => {
   const res = await query(
-    `SELECT id, event_id as "eventId", group_id as "groupId", title, category, url,
-            added_by_id as "addedById", added_by_name as "addedByName", created_at as "createdAt"
-     FROM event_links
+    `SELECT id, event_id as "eventId", group_id as "groupId", title,
+            item_date as "date", item_time as "time", location, note,
+            added_by_id as "addedById", added_by_name as "addedByName",
+            created_at as "createdAt", updated_at as "updatedAt"
+     FROM event_schedule_items
      WHERE event_id = $1
-     ORDER BY created_at ASC`,
+     ORDER BY
+       CASE WHEN COALESCE(TRIM(item_date), '') = '' THEN 1 ELSE 0 END ASC,
+       item_date ASC,
+       CASE WHEN COALESCE(TRIM(item_time), '') = '' THEN 1 ELSE 0 END ASC,
+       item_time ASC,
+       created_at ASC`,
     [eventId]
   );
-  return res.rows.map((l) => ({
-    ...l,
-    category: l.category || 'autre',
-    createdAt: toIsoDateString(l.createdAt) || new Date().toISOString(),
+  return res.rows.map((s) => ({
+    ...s,
+    date: s.date || '',
+    time: s.time || '',
+    location: s.location || '',
+    note: s.note || '',
+    createdAt: toIsoDateString(s.createdAt) || new Date().toISOString(),
+    updatedAt: toIsoDateString(s.updatedAt) || undefined,
   }));
 };
 
-// 4c-bis. Réservations & liens utiles pour un événement
-apiRouter.post('/events/:id/links', async (req: Request, res: Response) => {
+const normalizeScheduleDate = (raw: any): string => {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  return /^\d{4}-\d{2}-\d{2}/.test(str) ? str.slice(0, 10) : '';
+};
+
+const normalizeScheduleTime = (raw: any): string => {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const m = str.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return '';
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return '';
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+};
+
+// 4c-bis. Planning & horaires pour un événement (ajout, modification, suppression)
+apiRouter.post('/events/:id/schedule', async (req: Request, res: Response) => {
   try {
     await ensureLot70ASchema();
     const { id: eventId } = req.params;
-    const { title, category = 'autre', url, addedById, addedByName } = req.body;
+    const { title, date = '', time = '', location = '', note = '', addedById, addedByName } = req.body;
 
     const cleanTitle = String(title || '').trim();
-    let cleanUrl = String(url || '').trim();
-    if (!cleanTitle || !cleanUrl) {
-      return res.status(400).json({ error: 'Le titre et le lien sont requis.' });
-    }
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      cleanUrl = `https://${cleanUrl}`;
+    if (!cleanTitle) {
+      return res.status(400).json({ error: "Le titre de l'étape est requis." });
     }
 
-    const allowedCategories = ['logement', 'restaurant', 'billet', 'itineraire', 'autre'];
-    const rawCat = String(category || 'autre').trim().toLowerCase();
-    const cleanCategory = allowedCategories.includes(rawCat) ? rawCat : 'autre';
+    const cleanDate = normalizeScheduleDate(date);
+    const cleanTime = normalizeScheduleTime(time);
+    const cleanLocation = String(location || '').trim().slice(0, 255);
+    const cleanNote = String(note || '').trim().slice(0, 1000);
 
     const evRes = await query(`SELECT group_id as "groupId" FROM events WHERE id = $1`, [eventId]);
     if (evRes.rows.length === 0) {
@@ -3504,50 +3626,106 @@ apiRouter.post('/events/:id/links', async (req: Request, res: Response) => {
       finalAddedByName = uRes.rows[0]?.name || 'Membre';
     }
 
-    const linkId = `lnk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const itemId = `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     await query(
-      `INSERT INTO event_links (id, event_id, group_id, title, category, url, added_by_id, added_by_name, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())`,
-      [linkId, eventId, groupId, cleanTitle, cleanCategory, cleanUrl, addedById || null, finalAddedByName]
+      `INSERT INTO event_schedule_items (
+         id, event_id, group_id, title, item_date, item_time, location, note,
+         added_by_id, added_by_name, created_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())`,
+      [itemId, eventId, groupId, cleanTitle, cleanDate, cleanTime, cleanLocation, cleanNote, addedById || null, finalAddedByName]
     );
 
-    const links = await fetchEventLinks(eventId);
-    const link = links.find((l) => l.id === linkId);
+    const scheduleItems = await fetchEventScheduleItems(eventId);
+    const item = scheduleItems.find((s) => s.id === itemId);
 
     realtimeBroadcaster.broadcast({
-      type: 'event:links_updated',
+      type: 'event:schedule_updated',
       groupId,
-      data: { eventId, groupId, links },
+      data: { eventId, groupId, scheduleItems },
     });
 
-    res.json({ link, links });
+    res.json({ item, scheduleItems });
   } catch (err: any) {
-    console.error('Error in POST /events/:id/links:', err);
+    console.error('Error in POST /events/:id/schedule:', err);
     res.status(500).json({ error: err.message });
   }
 });
 
-apiRouter.delete('/events/:id/links/:linkId', async (req: Request, res: Response) => {
+apiRouter.put('/events/:id/schedule/:itemId', async (req: Request, res: Response) => {
   try {
     await ensureLot70ASchema();
-    const { id: eventId, linkId } = req.params;
-    const existing = await query(`SELECT group_id as "groupId" FROM event_links WHERE id = $1`, [linkId]);
-    const groupId = existing.rows[0]?.groupId;
+    const { id: eventId, itemId } = req.params;
+    const { title, date = '', time = '', location = '', note = '' } = req.body;
 
-    await query(`DELETE FROM event_links WHERE id = $1 AND event_id = $2`, [linkId, eventId]);
-    const links = await fetchEventLinks(eventId);
+    const cleanTitle = String(title || '').trim();
+    if (!cleanTitle) {
+      return res.status(400).json({ error: "Le titre de l'étape est requis." });
+    }
+
+    const cleanDate = normalizeScheduleDate(date);
+    const cleanTime = normalizeScheduleTime(time);
+    const cleanLocation = String(location || '').trim().slice(0, 255);
+    const cleanNote = String(note || '').trim().slice(0, 1000);
+
+    const existing = await query(
+      `SELECT group_id as "groupId" FROM event_schedule_items WHERE id = $1 AND event_id = $2`,
+      [itemId, eventId]
+    );
+    if (existing.rows.length === 0) {
+      return res.status(404).json({ error: 'Étape introuvable' });
+    }
+    const groupId = existing.rows[0].groupId;
+
+    await query(
+      `UPDATE event_schedule_items
+       SET title = $1, item_date = $2, item_time = $3, location = $4, note = $5, updated_at = NOW()
+       WHERE id = $6 AND event_id = $7`,
+      [cleanTitle, cleanDate, cleanTime, cleanLocation, cleanNote, itemId, eventId]
+    );
+
+    const scheduleItems = await fetchEventScheduleItems(eventId);
+    const item = scheduleItems.find((s) => s.id === itemId);
 
     if (groupId) {
       realtimeBroadcaster.broadcast({
-        type: 'event:links_updated',
+        type: 'event:schedule_updated',
         groupId,
-        data: { eventId, groupId, links },
+        data: { eventId, groupId, scheduleItems },
       });
     }
 
-    res.json({ success: true, links });
+    res.json({ item, scheduleItems });
   } catch (err: any) {
-    console.error('Error in DELETE /events/:id/links/:linkId:', err);
+    console.error('Error in PUT /events/:id/schedule/:itemId:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+apiRouter.delete('/events/:id/schedule/:itemId', async (req: Request, res: Response) => {
+  try {
+    await ensureLot70ASchema();
+    const { id: eventId, itemId } = req.params;
+    const existing = await query(
+      `SELECT group_id as "groupId" FROM event_schedule_items WHERE id = $1 AND event_id = $2`,
+      [itemId, eventId]
+    );
+    const groupId = existing.rows[0]?.groupId;
+
+    await query(`DELETE FROM event_schedule_items WHERE id = $1 AND event_id = $2`, [itemId, eventId]);
+    const scheduleItems = await fetchEventScheduleItems(eventId);
+
+    if (groupId) {
+      realtimeBroadcaster.broadcast({
+        type: 'event:schedule_updated',
+        groupId,
+        data: { eventId, groupId, scheduleItems },
+      });
+    }
+
+    res.json({ success: true, scheduleItems });
+  } catch (err: any) {
+    console.error('Error in DELETE /events/:id/schedule/:itemId:', err);
     res.status(500).json({ error: err.message });
   }
 });

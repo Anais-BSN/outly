@@ -104,18 +104,19 @@ export interface PublicEventSummary {
   token: string;
 }
 
-export type EventLinkCategory = 'logement' | 'restaurant' | 'billet' | 'itineraire' | 'autre';
-
-export interface EventLink {
+export interface EventScheduleItem {
   id: string;
   eventId: string;
   groupId: string;
   title: string;
-  category: EventLinkCategory;
-  url: string;
+  date?: string; // YYYY-MM-DD
+  time?: string; // HH:mm
+  location?: string;
+  note?: string;
   addedById?: string;
   addedByName?: string;
   createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface EventItem {
@@ -136,7 +137,7 @@ export interface EventItem {
   publicRsvpToken?: string;
   carpools?: EventCarpool[];
   playlists?: EventPlaylist[];
-  links?: EventLink[];
+  scheduleItems?: EventScheduleItem[];
   duplicateFromEventId?: string;
   copiedTasks?: LogisticsTask[];
 }

@@ -8,8 +8,7 @@ import {
   EventItem,
   EventCarpool,
   EventPlaylist,
-  EventLink,
-  EventLinkCategory,
+  EventScheduleItem,
   PublicEventSummary,
   ChatMessage,
   Poll,
@@ -528,22 +527,53 @@ export const api = {
     );
   },
 
-  async addEventLink(
+  async addEventScheduleItem(
     eventId: string,
-    data: { title: string; category: EventLinkCategory; url: string; addedById?: string; addedByName?: string }
-  ): Promise<{ link: EventLink; links: EventLink[] }> {
-    return request<{ link: EventLink; links: EventLink[] }>(`/events/${eventId}/links`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
+    data: {
+      title: string;
+      date?: string;
+      time?: string;
+      location?: string;
+      note?: string;
+      addedById?: string;
+      addedByName?: string;
+    }
+  ): Promise<{ item: EventScheduleItem; scheduleItems: EventScheduleItem[] }> {
+    return request<{ item: EventScheduleItem; scheduleItems: EventScheduleItem[] }>(
+      `/events/${eventId}/schedule`,
+      {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }
+    );
   },
 
-  async deleteEventLink(
+  async updateEventScheduleItem(
     eventId: string,
-    linkId: string
-  ): Promise<{ success: boolean; links: EventLink[] }> {
-    return request<{ success: boolean; links: EventLink[] }>(
-      `/events/${eventId}/links/${linkId}`,
+    itemId: string,
+    data: {
+      title: string;
+      date?: string;
+      time?: string;
+      location?: string;
+      note?: string;
+    }
+  ): Promise<{ item: EventScheduleItem; scheduleItems: EventScheduleItem[] }> {
+    return request<{ item: EventScheduleItem; scheduleItems: EventScheduleItem[] }>(
+      `/events/${eventId}/schedule/${itemId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }
+    );
+  },
+
+  async deleteEventScheduleItem(
+    eventId: string,
+    itemId: string
+  ): Promise<{ success: boolean; scheduleItems: EventScheduleItem[] }> {
+    return request<{ success: boolean; scheduleItems: EventScheduleItem[] }>(
+      `/events/${eventId}/schedule/${itemId}`,
       {
         method: 'DELETE',
       }

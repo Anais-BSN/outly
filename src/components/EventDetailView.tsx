@@ -9,7 +9,6 @@ import {
   Car,
   Music,
   Image as ImageIcon,
-  Link2,
   CheckCircle2,
   HelpCircle,
   XCircle,
@@ -31,8 +30,7 @@ import {
   EventItem,
   EventCarpool,
   EventPlaylist,
-  EventLink,
-  EventLinkCategory,
+  EventScheduleItem,
   PlaylistPlatform,
   UserProfile,
   GroupMember,
@@ -43,12 +41,13 @@ import {
 import {
   formatEventCardDate,
   formatEventCountdown,
+  getLocalDateString,
 } from '../utils/formatters';
 import { compressImage } from '../utils/imageCompressor';
 import { EventGuestInviteBox } from './EventGuestInviteBox';
 import { ReportTarget } from './modals/ReportModal';
 
-type DashboardModule = 'participants' | 'organisation' | 'covoiturage' | 'playlist' | 'photos' | 'liens';
+type DashboardModule = 'participants' | 'organisation' | 'covoiturage' | 'playlist' | 'photos' | 'planning';
 
 interface EventDetailViewProps {
   event: EventItem;
@@ -81,8 +80,16 @@ interface EventDetailViewProps {
   onDeleteCarpool?: (eventId: string, carpoolId: string) => Promise<void>;
   onAddPlaylist?: (eventId: string, data: { title: string; url: string }) => Promise<void>;
   onDeletePlaylist?: (eventId: string, playlistId: string) => Promise<void>;
-  onAddLink?: (eventId: string, data: { title: string; category: EventLinkCategory; url: string }) => Promise<void>;
-  onDeleteLink?: (eventId: string, linkId: string) => Promise<void>;
+  onAddScheduleItem?: (
+    eventId: string,
+    data: { title: string; date?: string; time?: string; location?: string; note?: string }
+  ) => Promise<void>;
+  onUpdateScheduleItem?: (
+    eventId: string,
+    itemId: string,
+    data: { title: string; date?: string; time?: string; location?: string; note?: string }
+  ) => Promise<void>;
+  onDeleteScheduleItem?: (eventId: string, itemId: string) => Promise<void>;
   onAddEventGuest?: (eventId: string, name: string, status: 'going' | 'maybe') => Promise<void>;
   onEventTokenGenerated?: (eventId: string, token: string) => void;
   onUploadEventPhoto?: (imageUrl: string, eventId: string, caption?: string) => Promise<void> | void;
@@ -93,30 +100,25 @@ interface EventDetailViewProps {
   onViewAvatar?: (imageUrl: string, title?: string, subtitle?: string) => void;
 }
 
-const LINK_CATEGORY_META: Record<
-  EventLinkCategory,
-  { label: string; badgeClass: string }
-> = {
-  logement: {
-    label: 'Logement',
-    badgeClass: 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-200 dark:border-amber-800',
-  },
-  restaurant: {
-    label: 'Restaurant',
-    badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border-rose-200 dark:border-rose-800',
-  },
-  billet: {
-    label: 'Billet',
-    badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-950/60 dark:text-purple-300 border-purple-200 dark:border-purple-800',
-  },
-  itineraire: {
-    label: 'Itinéraire',
-    badgeClass: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
-  },
-  autre: {
-    label: 'Autre',
-    badgeClass: 'bg-[#E8D8C4] text-[#6D2932] dark:bg-zinc-800 dark:text-amber-200 border-[#C7B7A3] dark:border-zinc-700',
-  },
+const formatScheduleDayLabel = (ymd: string): string => {
+  const match = String(ymd || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return 'Date à préciser';
+  const dateObj = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (isNaN(dateObj.getTime())) return ymd;
+  const formatted = new Intl.DateTimeFormat('fr-FR', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  }).format(dateObj);
+  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+};
+
+const extractLocalYmd = (iso?: string): string => {
+  if (!iso || typeof iso !== 'string') return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return iso.trim();
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return getLocalDateString(d);
 };
 
 const PLATFORM_META: Record<
@@ -169,8 +171,9 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   onDeleteCarpool,
   onAddPlaylist,
   onDeletePlaylist,
-  onAddLink,
-  onDeleteLink,
+  onAddScheduleItem,
+  onUpdateScheduleItem,
+  onDeleteScheduleItem,
   onAddEventGuest,
   onEventTokenGenerated,
   onUploadEventPhoto,
@@ -199,13 +202,17 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   const [playlistSubmitting, setPlaylistSubmitting] = useState(false);
   const [playlistError, setPlaylistError] = useState<string | null>(null);
 
-  // Links / Réservations form state
-  const [isAddingLink, setIsAddingLink] = useState(false);
-  const [linkTitle, setLinkTitle] = useState('');
-  const [linkCategory, setLinkCategory] = useState<EventLinkCategory>('logement');
-  const [linkUrl, setLinkUrl] = useState('');
-  const [linkSubmitting, setLinkSubmitting] = useState(false);
-  const [linkError, setLinkError] = useState<string | null>(null);
+  // Planning & horaires form state
+  const eventDefaultDate = extractLocalYmd(event.startDateTime);
+  const [isScheduleFormOpen, setIsScheduleFormOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [scheduleTitle, setScheduleTitle] = useState('');
+  const [scheduleDate, setScheduleDate] = useState(eventDefaultDate);
+  const [scheduleTime, setScheduleTime] = useState('');
+  const [scheduleLocation, setScheduleLocation] = useState('');
+  const [scheduleNote, setScheduleNote] = useState('');
+  const [scheduleSubmitting, setScheduleSubmitting] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
 
   // Photo upload state
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -240,7 +247,58 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
   }, 0);
 
   const playlists: EventPlaylist[] = Array.isArray(event.playlists) ? event.playlists : [];
-  const links: EventLink[] = Array.isArray(event.links) ? event.links : [];
+
+  const sortedScheduleItems: EventScheduleItem[] = useMemo(() => {
+    const raw = Array.isArray(event.scheduleItems) ? event.scheduleItems.filter(Boolean) : [];
+    return [...raw].sort((a, b) => {
+      const dateA = (a.date || '').trim();
+      const dateB = (b.date || '').trim();
+      if (dateA && !dateB) return -1;
+      if (!dateA && dateB) return 1;
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+
+      const timeA = (a.time || '').trim();
+      const timeB = (b.time || '').trim();
+      if (timeA && !timeB) return -1;
+      if (!timeA && timeB) return 1;
+      if (timeA !== timeB) return timeA.localeCompare(timeB);
+
+      return String(a.createdAt || '').localeCompare(String(b.createdAt || ''));
+    });
+  }, [event.scheduleItems]);
+
+  const scheduleGroups = useMemo(() => {
+    const startYmd = extractLocalYmd(event.startDateTime);
+    const endYmd = extractLocalYmd(event.endDateTime);
+    const isMultiDayEvent = Boolean(startYmd && endYmd && startYmd !== endYmd);
+    const distinctDates = new Set(
+      sortedScheduleItems.map((s) => (s.date || '').trim()).filter(Boolean)
+    );
+    const shouldGroupByDay = isMultiDayEvent || distinctDates.size > 1;
+
+    if (!shouldGroupByDay) {
+      return {
+        grouped: false,
+        sections: [{ dateKey: startYmd || '', label: '', items: sortedScheduleItems }],
+      };
+    }
+
+    const byDate = new Map<string, EventScheduleItem[]>();
+    for (const item of sortedScheduleItems) {
+      const key = (item.date || '').trim();
+      const list = byDate.get(key) || [];
+      list.push(item);
+      byDate.set(key, list);
+    }
+
+    const sections = Array.from(byDate.entries()).map(([dateKey, items]) => ({
+      dateKey,
+      label: dateKey ? formatScheduleDayLabel(dateKey) : 'Date à préciser',
+      items,
+    }));
+
+    return { grouped: true, sections };
+  }, [sortedScheduleItems, event.startDateTime, event.endDateTime]);
 
   const eventPhotos = useMemo(
     () => (Array.isArray(galleryItems) ? galleryItems : []).filter((g) => g && g.eventId === event.id),
@@ -359,25 +417,63 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
     }
   };
 
-  const handleAddLinkSubmit = async (e: React.FormEvent) => {
+  const openNewScheduleForm = () => {
+    setEditingScheduleId(null);
+    setScheduleTitle('');
+    setScheduleDate(extractLocalYmd(event.startDateTime));
+    setScheduleTime('');
+    setScheduleLocation('');
+    setScheduleNote('');
+    setScheduleError(null);
+    setIsScheduleFormOpen(true);
+  };
+
+  const openEditScheduleForm = (item: EventScheduleItem) => {
+    setEditingScheduleId(item.id);
+    setScheduleTitle(item.title || '');
+    setScheduleDate(item.date || extractLocalYmd(event.startDateTime));
+    setScheduleTime(item.time || '');
+    setScheduleLocation(item.location || '');
+    setScheduleNote(item.note || '');
+    setScheduleError(null);
+    setIsScheduleFormOpen(true);
+  };
+
+  const closeScheduleForm = () => {
+    setIsScheduleFormOpen(false);
+    setEditingScheduleId(null);
+    setScheduleError(null);
+  };
+
+  const handleSaveScheduleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!onAddLink || !linkTitle.trim() || !linkUrl.trim() || linkSubmitting) return;
-    setLinkSubmitting(true);
-    setLinkError(null);
+    if (!scheduleTitle.trim() || scheduleSubmitting) return;
+    setScheduleSubmitting(true);
+    setScheduleError(null);
     try {
-      await onAddLink(event.id, {
-        title: linkTitle.trim(),
-        category: linkCategory,
-        url: linkUrl.trim(),
-      });
-      setLinkTitle('');
-      setLinkCategory('logement');
-      setLinkUrl('');
-      setIsAddingLink(false);
+      const payload = {
+        title: scheduleTitle.trim(),
+        date: scheduleDate.trim(),
+        time: scheduleTime.trim(),
+        location: scheduleLocation.trim(),
+        note: scheduleNote.trim(),
+      };
+      if (editingScheduleId && onUpdateScheduleItem) {
+        await onUpdateScheduleItem(event.id, editingScheduleId, payload);
+      } else if (onAddScheduleItem) {
+        await onAddScheduleItem(event.id, payload);
+      }
+      setScheduleTitle('');
+      setScheduleDate(extractLocalYmd(event.startDateTime));
+      setScheduleTime('');
+      setScheduleLocation('');
+      setScheduleNote('');
+      setEditingScheduleId(null);
+      setIsScheduleFormOpen(false);
     } catch (err: any) {
-      setLinkError(err?.message || "Impossible d'ajouter ce lien.");
+      setScheduleError(err?.message || "Impossible d'enregistrer cette étape.");
     } finally {
-      setLinkSubmitting(false);
+      setScheduleSubmitting(false);
     }
   };
 
@@ -421,10 +517,10 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
 
   const participantsSubtitle = `${goingCount} confirmé${goingCount > 1 ? 's' : ''}${maybeCount > 0 ? ` · ${maybeCount} peut-être` : ''}`;
 
-  const linksSubtitle =
-    links.length === 0
-      ? 'Aucun lien'
-      : `${links.length} lien${links.length > 1 ? 's' : ''}`;
+  const scheduleSubtitle =
+    sortedScheduleItems.length === 0
+      ? 'À planifier'
+      : `${sortedScheduleItems.length} étape${sortedScheduleItems.length > 1 ? 's' : ''}`;
 
   return (
     <div className="space-y-5 max-w-4xl mx-auto pb-20 px-4 sm:px-6 pt-3 animate-fade-in">
@@ -950,12 +1046,12 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             </div>
           </button>
 
-          {/* Card 6: Réservations & liens */}
+          {/* Card 6: Planning & horaires */}
           <button
             type="button"
-            onClick={() => selectModule('liens')}
+            onClick={() => selectModule('planning')}
             className={`p-3.5 rounded-2xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 shadow-2xs ${
-              activeModule === 'liens'
+              activeModule === 'planning'
                 ? 'bg-[#6D2932] text-[#FFF9EB] border-[#6D2932] shadow-md'
                 : 'bg-[#E8D8C4]/85 dark:bg-[#27272A] border-[#C7B7A3] dark:border-zinc-700 hover:border-[#6D2932]'
             }`}
@@ -963,33 +1059,33 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
             <div className="flex items-center justify-between w-full">
               <div
                 className={`w-9 h-9 rounded-xl flex items-center justify-center ${
-                  activeModule === 'liens'
+                  activeModule === 'planning'
                     ? 'bg-white/15 text-[#FFF9EB]'
                     : 'bg-[#FFF9EB] dark:bg-zinc-800 text-[#6D2932] dark:text-amber-300'
                 }`}
               >
-                <Link2 className="w-4 h-4" />
+                <Clock className="w-4 h-4" />
               </div>
               <ChevronRight
                 className={`w-4 h-4 transition-transform ${
-                  activeModule === 'liens' ? 'rotate-90 text-[#FFF9EB]' : 'text-[#6D2932]/60 dark:text-zinc-400'
+                  activeModule === 'planning' ? 'rotate-90 text-[#FFF9EB]' : 'text-[#6D2932]/60 dark:text-zinc-400'
                 }`}
               />
             </div>
             <div>
               <p
                 className={`text-sm font-bold font-serif leading-snug ${
-                  activeModule === 'liens' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
+                  activeModule === 'planning' ? 'text-[#FFF9EB]' : 'text-[#6D2932] dark:text-[#FFF9EB]'
                 }`}
               >
-                Réservations & liens
+                Planning & horaires
               </p>
               <p
                 className={`text-[11px] font-medium mt-0.5 truncate ${
-                  activeModule === 'liens' ? 'text-[#E8D8C4]' : 'text-[#27272A]/75 dark:text-zinc-400'
+                  activeModule === 'planning' ? 'text-[#E8D8C4]' : 'text-[#27272A]/75 dark:text-zinc-400'
                 }`}
               >
-                {linksSubtitle}
+                {scheduleSubtitle}
               </p>
             </div>
           </button>
@@ -1773,156 +1869,216 @@ export const EventDetailView: React.FC<EventDetailViewProps> = ({
           </div>
         )}
 
-        {/* MODULE: RÉSERVATIONS & LIENS */}
-        {activeModule === 'liens' && (
+        {/* MODULE: PLANNING & HORAIRES */}
+        {activeModule === 'planning' && (
           <div className="p-4 sm:p-5 rounded-3xl bg-[#FFF9EB] dark:bg-[#18181B] border border-[#C7B7A3] dark:border-zinc-800 shadow-sm space-y-4 animate-fade-in">
-            <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
-              <div className="flex items-center gap-2">
-                <Link2 className="w-4 h-4 text-[#6D2932] dark:text-amber-300" />
-                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB]">
-                  Réservations & liens
+            <div className="flex items-center justify-between gap-2 flex-wrap pb-2 border-b border-[#C7B7A3]/40 dark:border-zinc-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 text-[#6D2932] dark:text-amber-300 shrink-0" />
+                <h4 className="text-base font-bold font-serif text-[#6D2932] dark:text-[#FFF9EB] truncate">
+                  Planning & horaires
                 </h4>
               </div>
 
-              {onAddLink && (
+              {onAddScheduleItem && (
                 <button
                   type="button"
-                  onClick={() => setIsAddingLink((prev) => !prev)}
-                  className="px-3 py-1.5 rounded-full bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] flex items-center gap-1 cursor-pointer shadow-2xs"
+                  onClick={() => (isScheduleFormOpen ? closeScheduleForm() : openNewScheduleForm())}
+                  className="px-3 py-1.5 rounded-full bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] flex items-center gap-1 cursor-pointer shadow-2xs shrink-0"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isAddingLink ? 'Annuler' : 'Ajouter un lien'}</span>
+                  {isScheduleFormOpen ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                  <span>{isScheduleFormOpen ? 'Annuler' : 'Ajouter une étape'}</span>
                 </button>
               )}
             </div>
 
-            {isAddingLink && (
+            {isScheduleFormOpen && (
               <form
-                onSubmit={handleAddLinkSubmit}
+                onSubmit={handleSaveScheduleSubmit}
                 className="p-3.5 rounded-2xl bg-[#E8D8C4]/55 dark:bg-zinc-800/70 border border-[#C7B7A3] dark:border-zinc-700 space-y-2.5"
               >
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                      Titre *
-                    </label>
-                    <input
-                      type="text"
-                      value={linkTitle}
-                      onChange={(e) => setLinkTitle(e.target.value)}
-                      placeholder="Ex: Airbnb chalet, Restaurant samedi..."
-                      required
-                      className="w-full px-3 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                      Catégorie
-                    </label>
-                    <select
-                      value={linkCategory}
-                      onChange={(e) => setLinkCategory(e.target.value as EventLinkCategory)}
-                      className="w-full px-3 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold text-[#27272A] dark:text-[#FFF9EB] cursor-pointer"
-                    >
-                      <option value="logement">Logement</option>
-                      <option value="restaurant">Restaurant</option>
-                      <option value="billet">Billet</option>
-                      <option value="itineraire">Itinéraire</option>
-                      <option value="autre">Autre</option>
-                    </select>
-                  </div>
-                </div>
-
                 <div>
                   <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
-                    Lien (URL) *
+                    Titre *
                   </label>
                   <input
-                    type="url"
-                    value={linkUrl}
-                    onChange={(e) => setLinkUrl(e.target.value)}
-                    placeholder="https://..."
+                    type="text"
+                    value={scheduleTitle}
+                    onChange={(e) => setScheduleTitle(e.target.value)}
+                    placeholder="Ex: Rendez-vous au parking, Dîner..."
                     required
                     className="w-full px-3 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
                   />
                 </div>
 
-                <div className="flex justify-end">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
+                      Date
+                    </label>
+                    <input
+                      type="date"
+                      value={scheduleDate}
+                      onChange={(e) => setScheduleDate(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
+                      Heure
+                    </label>
+                    <input
+                      type="time"
+                      value={scheduleTime}
+                      onChange={(e) => setScheduleTime(e.target.value)}
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
+                      Lieu
+                    </label>
+                    <input
+                      type="text"
+                      value={scheduleLocation}
+                      onChange={(e) => setScheduleLocation(e.target.value)}
+                      placeholder="Ex: Parking nord, Chalet..."
+                      className="w-full px-3 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label className="block text-[11px] font-bold text-[#27272A] dark:text-[#FFF9EB] mb-1">
+                      Note
+                    </label>
+                    <input
+                      type="text"
+                      value={scheduleNote}
+                      onChange={(e) => setScheduleNote(e.target.value)}
+                      placeholder="Précision rapide..."
+                      className="w-full px-3 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs text-[#27272A] dark:text-[#FFF9EB]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={closeScheduleForm}
+                    className="px-3.5 py-2 rounded-xl bg-[#FFF9EB] dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-700 text-xs font-bold text-[#27272A] dark:text-zinc-300 hover:bg-[#E8D8C4]/50 cursor-pointer"
+                  >
+                    Annuler
+                  </button>
                   <button
                     type="submit"
-                    disabled={linkSubmitting || !linkTitle.trim() || !linkUrl.trim()}
+                    disabled={scheduleSubmitting || !scheduleTitle.trim()}
                     className="px-4 py-2 rounded-xl bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
                   >
-                    {linkSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Enregistrer le lien</span>
+                    {scheduleSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{editingScheduleId ? 'Enregistrer' : "Ajouter l'étape"}</span>
                   </button>
                 </div>
               </form>
             )}
 
-            {linkError && (
-              <p className="text-xs font-semibold text-red-600 dark:text-red-400">{linkError}</p>
+            {scheduleError && (
+              <p className="text-xs font-semibold text-red-600 dark:text-red-400">{scheduleError}</p>
             )}
 
-            {links.length === 0 ? (
-              <p className="text-xs text-center text-[#27272A]/70 dark:text-zinc-400 py-5 italic">
-                Aucun lien enregistré pour le moment. Ajoutez vos réservations d’hébergement, restaurant, billets ou itinéraires !
+            {sortedScheduleItems.length === 0 ? (
+              <p className="text-xs text-center text-[#27272A]/70 dark:text-zinc-400 py-6 italic">
+                Aucune étape planifiée pour le moment. Construisez le déroulé de la sortie étape par étape.
               </p>
             ) : (
-              <div className="space-y-2">
-                {links.map((item) => {
-                  const meta = LINK_CATEGORY_META[item.category] || LINK_CATEGORY_META.autre;
-                  return (
-                    <div
-                      key={item.id}
-                      className="p-3 rounded-2xl bg-[#E8D8C4]/45 dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-800 flex items-center justify-between gap-2.5"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs sm:text-sm font-bold text-[#6D2932] dark:text-[#FFF9EB] truncate">
-                            {item.title}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${meta.badgeClass}`}>
-                            {meta.label}
-                          </span>
-                        </div>
-                        {item.addedByName && (
-                          <p className="text-[11px] text-[#27272A]/65 dark:text-zinc-400 mt-0.5">
-                            Ajouté par {item.addedByName}
-                          </p>
-                        )}
+              <div className="space-y-4">
+                {scheduleGroups.sections.map((section, sectionIdx) => (
+                  <div key={section.dateKey || `section-${sectionIdx}`} className="space-y-2.5">
+                    {scheduleGroups.grouped && section.label && (
+                      <div className="flex items-center gap-1.5 px-1">
+                        <Calendar className="w-3.5 h-3.5 text-[#6D2932] dark:text-amber-300 shrink-0" />
+                        <span className="text-xs font-bold font-serif text-[#6D2932] dark:text-amber-200">
+                          {section.label}
+                        </span>
                       </div>
+                    )}
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-xl bg-[#6D2932] text-[#FFF9EB] text-xs font-bold hover:bg-[#541C24] transition-all flex items-center gap-1.5 shadow-2xs"
+                    <div className="relative border-l-2 border-[#C7B7A3]/80 dark:border-zinc-700 ml-2 pl-4 space-y-2.5">
+                      {section.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="relative p-3 rounded-2xl bg-[#E8D8C4]/45 dark:bg-zinc-900 border border-[#C7B7A3]/70 dark:border-zinc-800 space-y-1.5"
                         >
-                          <span>Ouvrir</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                          <span className="absolute -left-[22px] top-4 w-2.5 h-2.5 rounded-full bg-[#6D2932] dark:bg-amber-300 ring-4 ring-[#FFF9EB] dark:ring-[#18181B]" />
 
-                        {onDeleteLink && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (window.confirm(`Supprimer le lien "${item.title}" ?`)) {
-                                onDeleteLink(event.id, item.id);
-                              }
-                            }}
-                            className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer"
-                            title="Supprimer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {item.time ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#6D2932] text-[#FFF9EB] text-[10px] font-bold tracking-wide shrink-0">
+                                    {item.time}
+                                  </span>
+                                ) : null}
+                                <span className="text-xs sm:text-sm font-bold text-[#27272A] dark:text-[#FFF9EB] break-words">
+                                  {item.title}
+                                </span>
+                              </div>
+
+                              {(item.location || item.note) && (
+                                <div className="space-y-0.5 pt-0.5">
+                                  {item.location && (
+                                    <p className="text-[11px] text-[#27272A]/80 dark:text-zinc-300 flex items-start gap-1.5 break-words">
+                                      <MapPin className="w-3 h-3 text-[#6D2932] dark:text-amber-300 shrink-0 mt-0.5" />
+                                      <span className="min-w-0 break-words">{item.location}</span>
+                                    </p>
+                                  )}
+                                  {item.note && (
+                                    <p className="text-[11px] text-[#27272A]/70 dark:text-zinc-400 flex items-start gap-1.5 break-words">
+                                      <FileText className="w-3 h-3 text-[#6D2932]/75 dark:text-zinc-400 shrink-0 mt-0.5" />
+                                      <span className="min-w-0 break-words">{item.note}</span>
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {onUpdateScheduleItem && (
+                                <button
+                                  type="button"
+                                  onClick={() => openEditScheduleForm(item)}
+                                  className="p-1.5 text-[#6D2932] dark:text-amber-200 hover:bg-[#FFF9EB] dark:hover:bg-zinc-800 rounded-lg cursor-pointer transition-colors"
+                                  title="Modifier cette étape"
+                                  aria-label={`Modifier ${item.title}`}
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {onDeleteScheduleItem && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (window.confirm(`Supprimer l'étape "${item.title}" ?`)) {
+                                      onDeleteScheduleItem(event.id, item.id);
+                                    }
+                                  }}
+                                  className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg cursor-pointer transition-colors"
+                                  title="Supprimer cette étape"
+                                  aria-label={`Supprimer ${item.title}`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ))}
                     </div>
-                  );
-                })}
+                  </div>
+                ))}
               </div>
             )}
           </div>

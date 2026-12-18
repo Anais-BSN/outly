@@ -28,7 +28,7 @@ interface CreateEventModalProps {
   duplicateFromEvent?: EventItem | null;
   duplicateTasksCount?: number;
   duplicatePlaylistsCount?: number;
-  duplicateLinksCount?: number;
+  duplicateScheduleCount?: number;
   initialDate?: string;
   onDeleteEvent?: (eventId: string) => void;
 }
@@ -50,7 +50,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
   duplicateFromEvent,
   duplicateTasksCount = 0,
   duplicatePlaylistsCount = 0,
-  duplicateLinksCount = 0,
+  duplicateScheduleCount = 0,
   initialDate,
   onDeleteEvent,
 }) => {
@@ -338,7 +338,7 @@ export const CreateEventModal: React.FC<CreateEventModalProps> = ({
                   Titre, lieu, description, image
                   {duplicateTasksCount > 0 ? `, ${duplicateTasksCount} élément${duplicateTasksCount > 1 ? 's' : ''} de matériel` : ''}
                   {duplicatePlaylistsCount > 0 ? `, ${duplicatePlaylistsCount} playlist${duplicatePlaylistsCount > 1 ? 's' : ''}` : ''}
-                  {duplicateLinksCount > 0 ? `, ${duplicateLinksCount} lien${duplicateLinksCount > 1 ? 's' : ''}` : ''} seront automatiquement copiés.
+                  {duplicateScheduleCount > 0 ? `, ${duplicateScheduleCount} étape${duplicateScheduleCount > 1 ? 's' : ''} de planning` : ''} seront automatiquement copiés.
                 </p>
               </div>
             </div>
