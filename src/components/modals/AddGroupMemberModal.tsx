@@ -17,6 +17,7 @@ import { Group, Friend, UserProfile } from '../../types';
 import { api } from '../../services/api';
 import { MultiEmailInput } from '../ui/MultiEmailInput';
 import { shareGroupInvite, isNativePlatform } from '../../services/nativeService';
+import { getHostBaseUrl } from '../../services/api';
 
 interface AddGroupMemberModalProps {
   isOpen: boolean;
@@ -133,7 +134,7 @@ export const AddGroupMemberModal: React.FC<AddGroupMemberModalProps> = ({
   });
 
   const cleanGroupId = group.id.startsWith('group-') ? group.id : `group-${group.id}`;
-  const inviteLink = `https://www.outlys.fr/join/${cleanGroupId}`;
+  const inviteLink = `${getHostBaseUrl()}/join/${cleanGroupId}`;
 
   const handleShareLink = async () => {
     const result = await shareGroupInvite({

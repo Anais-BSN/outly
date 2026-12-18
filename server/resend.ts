@@ -38,11 +38,24 @@ export interface SendReminderEmailParams {
   gpsUrl?: string;
 }
 
+const DEFAULT_FALLBACK_APP_URL = 'https://outlys.fr';
+
+function getConfiguredAppBaseUrl(): string {
+  const raw = (process.env.APP_URL || '').trim();
+  if (!raw) return DEFAULT_FALLBACK_APP_URL;
+  const normalized = raw.replace(/\/+$/, '');
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+  return `https://${normalized}`;
+}
+
 /**
  * Nettoie une chaîne d'URL pour supprimer toute syntaxe Markdown, doubles protocoles ou domaines temporaires
  */
 export function sanitizeEmailUrl(input?: string): string {
-  if (!input) return 'https://outlys.fr';
+  const configuredBase = getConfiguredAppBaseUrl();
+  if (!input) return configuredBase;
   let str = String(input).trim();
 
   // Supprime la syntaxe Markdown [texte](url) -> url
@@ -54,9 +67,9 @@ export function sanitizeEmailUrl(input?: string): string {
   // Supprimer les crochets, parenthèses, guillemets résiduels
   str = str.replace(/[\[\]\(\)\"\'\<\>]/g, '').trim();
 
-  // Remplacement de tout domaine render technique par le domaine officiel de production outlys.fr
-  str = str.replace(/https?:\/\/[a-zA-Z0-9-]+\.onrender\.com/gi, 'https://outlys.fr')
-           .replace(/https?:\/\/[a-zA-Z0-9-]+\.render\.com/gi, 'https://outlys.fr');
+  // Remplacement de tout domaine render technique par l'URL configurée (APP_URL ou repli https://outlys.fr)
+  str = str.replace(/https?:\/\/[a-zA-Z0-9-]+\.onrender\.com/gi, configuredBase)
+           .replace(/https?:\/\/[a-zA-Z0-9-]+\.render\.com/gi, configuredBase);
 
   // Supprime les doubles préfixes https://https:// ou http://https://
   while (/^(https?:\/\/)+https?:\/\//i.test(str)) {
@@ -67,13 +80,13 @@ export function sanitizeEmailUrl(input?: string): string {
     str = str.replace(/^(https?:\/\/)+/i, 'https://');
   }
 
-  // Si l'URL commence par http://outlys.fr, on force https://outlys.fr
-  if (str.startsWith('http://outlys.fr')) {
-    str = str.replace('http://outlys.fr', 'https://outlys.fr');
+  // Passage en HTTPS pour les domaines outlys.fr (prod et sous-domaines comme test.outlys.fr)
+  if (/^http:\/\/([a-z0-9-]+\.)?outlys\.fr/i.test(str)) {
+    str = str.replace(/^http:\/\//i, 'https://');
   }
 
-  // Si l'URL commence par outlys.fr sans protocole
-  if (str.startsWith('outlys.fr')) {
+  // Si l'URL commence par un domaine outlys.fr sans protocole
+  if (/^([a-z0-9-]+\.)?outlys\.fr/i.test(str)) {
     str = `https://${str}`;
   }
 
@@ -81,42 +94,42 @@ export function sanitizeEmailUrl(input?: string): string {
 }
 
 /**
- * Construit l'adresse de base propre de l'application (strictement outlys.fr en production)
+ * Construit l'adresse de base propre de l'application depuis APP_URL (repli https://outlys.fr)
  */
-export function getCleanAppUrl(): string {
+export function getCleanAppUrl(requestOriginOverride?: string): string {
   const envUrl = process.env.APP_URL ? process.env.APP_URL.trim() : '';
-  let cleanUrl = sanitizeEmailUrl(envUrl || 'https://outlys.fr');
-  
+  const sourceUrl = envUrl || (requestOriginOverride ? requestOriginOverride.trim() : '') || DEFAULT_FALLBACK_APP_URL;
+  let cleanUrl = sanitizeEmailUrl(sourceUrl);
+
   if (cleanUrl.includes('localhost') || cleanUrl.includes('127.0.0.1')) {
     return cleanUrl.replace(/\/+$/, '');
   }
 
-  // En production, toujours utiliser strictement https://outlys.fr
   if (!cleanUrl || cleanUrl.includes('onrender') || !cleanUrl.startsWith('http')) {
-    cleanUrl = 'https://outlys.fr';
+    cleanUrl = DEFAULT_FALLBACK_APP_URL;
   }
 
   return cleanUrl.replace(/\/+$/, '');
 }
 
 /**
- * Construit une URL absolue propre pour les e-mails (sans Markdown, strictement HTTPS et domaine officiel outlys.fr)
+ * Construit une URL absolue propre pour les e-mails basée dynamiquement sur APP_URL (ou repli https://outlys.fr)
  */
-export function buildAbsoluteEmailUrl(pathOrUrl?: string): string {
-  const baseUrl = getCleanAppUrl();
+export function buildAbsoluteEmailUrl(pathOrUrl?: string, baseOverride?: string): string {
+  const baseUrl = baseOverride ? getCleanAppUrl(baseOverride) : getCleanAppUrl();
   if (!pathOrUrl || pathOrUrl.trim() === '') {
     return baseUrl;
   }
 
-  let cleaned = sanitizeEmailUrl(pathOrUrl);
+  const cleaned = sanitizeEmailUrl(pathOrUrl);
 
   // Si c'est déjà une URL complète avec protocole
   if (cleaned.startsWith('https://') || cleaned.startsWith('http://localhost') || cleaned.startsWith('http://127.0.0.1')) {
     return cleaned;
   }
 
-  // Si c'est une URL commençant par outlys.fr sans protocole
-  if (cleaned.startsWith('outlys.fr')) {
+  // Si c'est un domaine outlys.fr sans protocole
+  if (/^([a-z0-9-]+\.)?outlys\.fr/i.test(cleaned)) {
     return `https://${cleaned}`;
   }
 

@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { DEFAULT_APP_ORIGIN, getFrontendOrigin } from '../utils/env';
 import {
   UserProfile,
   Friend,
@@ -20,58 +21,45 @@ import {
 } from '../types';
 
 /**
- * URL de base absolue officielle de l'API de production Outlys
+ * URL de repli par défaut (utilisée uniquement hors navigateur HTTP/HTTPS, ex. Capacitor natif)
  */
-export const PROD_API_BASE = 'https://www.outlys.fr/api';
-export const PROD_HOST_BASE = 'https://www.outlys.fr';
+export const PROD_HOST_BASE = DEFAULT_APP_ORIGIN;
+export const PROD_API_BASE = `${DEFAULT_APP_ORIGIN}/api`;
 
 /**
- * Résout dynamiquement l'URL de base des endpoints API :
- * - Sur mobile natif (Capacitor Android / iOS) et production -> STRICTEMENT 'https://www.outlys.fr/api'
- * - Si import.meta.env.VITE_API_URL est défini -> `${VITE_API_URL}/api`
- * - Dans tous les cas, renvoie une URL absolue complète pour éviter tout appel vers localhost
+ * Résout dynamiquement l'URL de base de l'hôte Outlys (sans /api) :
+ * - Sur navigateur web -> window.location.origin (ex: https://test.outlys.fr, https://outlys.fr, http://localhost:...)
+ * - Si VITE_API_URL est explicitement configurée -> cette URL
+ * - Sur mobile natif Capacitor -> VITE_API_URL ou repli https://outlys.fr
  */
-export const getApiBaseUrl = (): string => {
-  // 1. Mobile natif Capacitor (Android / iOS) -> STRICTEMENT l'API de production
-  if (Capacitor.isNativePlatform()) {
-    return PROD_API_BASE;
+export const getHostBaseUrl = (): string => {
+  const envApiUrl = (((import.meta as any).env?.VITE_API_URL as string) || '').trim();
+  if (envApiUrl) {
+    return envApiUrl.replace(/\/+$/, '').replace(/\/api$/, '');
   }
 
-  // 2. Variable d'environnement prioritaire si explicitement définie
+  if (Capacitor.isNativePlatform()) {
+    return PROD_HOST_BASE;
+  }
+
+  return getFrontendOrigin();
+};
+
+/**
+ * Résout dynamiquement l'URL de base des endpoints API (/api)
+ */
+export const getApiBaseUrl = (): string => {
   const envApiUrl = (((import.meta as any).env?.VITE_API_URL as string) || '').trim();
   if (envApiUrl) {
     const clean = envApiUrl.replace(/\/+$/, '');
     return clean.endsWith('/api') ? clean : `${clean}/api`;
   }
 
-  // 3. Navigateur web local (localhost / 127.0.0.1) en développement
-  if (typeof window !== 'undefined' && window.location && window.location.origin) {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return `${window.location.origin}/api`;
-    }
-  }
-
-  // 4. URL absolue stricte de production par défaut
-  return PROD_API_BASE;
-};
-
-/**
- * Résout l'URL de base de l'hôte Outlys (sans /api)
- */
-export const getHostBaseUrl = (): string => {
   if (Capacitor.isNativePlatform()) {
-    return PROD_HOST_BASE;
+    return PROD_API_BASE;
   }
-  const envApiUrl = (((import.meta as any).env?.VITE_API_URL as string) || '').trim();
-  if (envApiUrl) {
-    return envApiUrl.replace(/\/+$/, '').replace(/\/api$/, '');
-  }
-  if (typeof window !== 'undefined' && window.location && window.location.origin) {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return window.location.origin;
-    }
-  }
-  return PROD_HOST_BASE;
+
+  return `${getFrontendOrigin()}/api`;
 };
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -174,8 +162,8 @@ export const api = {
     website_hp?: string;
     honeypot?: string;
   }): Promise<UserProfile> {
-    const registerUrl = 'https://www.outlys.fr/api/auth/register';
-    console.log('[Auth] Initiating register request to:', registerUrl);
+    const registerUrl = '/auth/register';
+    console.log('[Auth] Initiating register request to:', `${getApiBaseUrl()}${registerUrl}`);
     return request<UserProfile>(registerUrl, {
       method: 'POST',
       headers: {
@@ -187,9 +175,9 @@ export const api = {
   },
 
   async login(emailOrHandle: string, password?: string): Promise<UserProfile> {
-    const loginUrl = 'https://www.outlys.fr/api/auth/login';
+    const loginUrl = '/auth/login';
 
-    console.log('[Auth] Initiating login request to:', loginUrl);
+    console.log('[Auth] Initiating login request to:', `${getApiBaseUrl()}${loginUrl}`);
 
     return request<UserProfile>(loginUrl, {
       method: 'POST',
@@ -209,8 +197,8 @@ export const api = {
     avatar?: string;
     googleId?: string;
   }): Promise<UserProfile> {
-    const googleLoginUrl = 'https://www.outlys.fr/api/auth/google';
-    console.log('[Auth] Initiating Google login request to:', googleLoginUrl);
+    const googleLoginUrl = '/auth/google';
+    console.log('[Auth] Initiating Google login request to:', `${getApiBaseUrl()}${googleLoginUrl}`);
     return request<UserProfile>(googleLoginUrl, {
       method: 'POST',
       headers: {
@@ -233,8 +221,8 @@ export const api = {
   },
 
   async forgotPassword(email: string): Promise<{ success: boolean; message: string }> {
-    const forgotUrl = 'https://www.outlys.fr/api/auth/forgot-password';
-    console.log('[Auth] Initiating forgot-password request to:', forgotUrl);
+    const forgotUrl = '/auth/forgot-password';
+    console.log('[Auth] Initiating forgot-password request to:', `${getApiBaseUrl()}${forgotUrl}`);
     return request<{ success: boolean; message: string }>(forgotUrl, {
       method: 'POST',
       headers: {
@@ -246,14 +234,14 @@ export const api = {
   },
 
   async verifyResetToken(token: string): Promise<{ valid: boolean; email?: string; firstName?: string; error?: string }> {
-    const verifyUrl = `https://www.outlys.fr/api/auth/verify-reset-token/${encodeURIComponent(token)}`;
-    console.log('[Auth] Initiating verify-reset-token request to:', verifyUrl);
+    const verifyUrl = `/auth/verify-reset-token/${encodeURIComponent(token)}`;
+    console.log('[Auth] Initiating verify-reset-token request to:', `${getApiBaseUrl()}${verifyUrl}`);
     return request<{ valid: boolean; email?: string; firstName?: string; error?: string }>(verifyUrl);
   },
 
   async resetPassword(token: string, password: string): Promise<{ success: boolean; message: string }> {
-    const resetUrl = 'https://www.outlys.fr/api/auth/reset-password';
-    console.log('[Auth] Initiating reset-password request to:', resetUrl);
+    const resetUrl = '/auth/reset-password';
+    console.log('[Auth] Initiating reset-password request to:', `${getApiBaseUrl()}${resetUrl}`);
     return request<{ success: boolean; message: string }>(resetUrl, {
       method: 'POST',
       headers: {
@@ -1164,6 +1152,23 @@ export const api = {
     return request('/contact', {
       method: 'POST',
       body: JSON.stringify(data),
+    });
+  },
+
+  // 20. Contrôle d'accès réservé à l'environnement de test
+  async getTestAccessStatus(token?: string): Promise<{ required: boolean; authorized: boolean }> {
+    const queryStr = token ? `?token=${encodeURIComponent(token)}` : '';
+    return request(`/test-access/status${queryStr}`, {
+      headers: token ? { 'x-test-access-token': token } : undefined,
+    });
+  },
+
+  async verifyTestAccessPassword(
+    password: string
+  ): Promise<{ success: boolean; token?: string; error?: string }> {
+    return request('/test-access/verify', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
     });
   },
 };

@@ -27,12 +27,14 @@ export function isAllowedOrigin(origin?: string): boolean {
     return true;
   }
 
-  // 2. Domaines officiels de production
+  // 2. Domaines officiels (production & environnement test)
   const officialDomains = [
     'https://outlys.fr',
     'https://www.outlys.fr',
     'http://outlys.fr',
     'http://www.outlys.fr',
+    'https://test.outlys.fr',
+    'http://test.outlys.fr',
   ];
   if (officialDomains.includes(normalized)) return true;
 
@@ -74,12 +76,12 @@ export function isAllowedOrigin(origin?: string): boolean {
 export function corsMiddleware(req: Request, res: Response, next: NextFunction) {
   const origin = req.headers.origin;
 
-  // Valeur de repli sécurisée ou URL de production si l'en-tête Origin n'est pas défini
+  // Valeur de repli sécurisée basée sur APP_URL si l'en-tête Origin n'est pas défini
   const fallbackOrigin =
     process.env.APP_URL ||
     process.env.CLIENT_URL ||
     process.env.FRONTEND_URL ||
-    'https://www.outlys.fr';
+    'https://outlys.fr';
 
   const allowedOrigin = origin ? origin : fallbackOrigin;
 
@@ -89,7 +91,7 @@ export function corsMiddleware(req: Request, res: Response, next: NextFunction) 
   res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
   res.setHeader(
     'Access-Control-Allow-Headers',
-    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization'
+    'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, x-user-id, x-test-access-token'
   );
   res.setHeader('Access-Control-Max-Age', '86400');
   res.setHeader('Vary', 'Origin');

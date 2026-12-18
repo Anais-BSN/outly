@@ -41,6 +41,7 @@ import { LegalPage } from './components/LegalPage';
 import { LegalDocType } from './components/modals/LegalModal';
 import { AdminSite } from './components/AdminSite';
 import { isUserAdmin } from './utils/admin';
+import { getFrontendOrigin } from './utils/env';
 import { NotFoundPage } from './components/NotFoundPage';
 import { PublicEventRsvpPage } from './components/PublicEventRsvpPage';
 import { VerifyEmailPage } from './components/VerifyEmailPage';
@@ -1071,10 +1072,11 @@ export default function App() {
     const handleIncomingUrl = (urlString: string) => {
       try {
         let cleanUrlString = urlString;
+        const appOrigin = getFrontendOrigin();
         if (cleanUrlString.startsWith('outlys://')) {
-          cleanUrlString = cleanUrlString.replace('outlys://', 'https://www.outlys.fr/');
+          cleanUrlString = cleanUrlString.replace('outlys://', `${appOrigin}/`);
         }
-        const url = new URL(cleanUrlString, window.location.origin || 'https://www.outlys.fr');
+        const url = new URL(cleanUrlString, appOrigin);
         const pathname = url.pathname;
         const tokenParam = url.searchParams.get('token');
 

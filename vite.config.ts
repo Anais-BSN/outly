@@ -4,10 +4,24 @@ import path from 'path';
 import { defineConfig } from 'vite';
 
 export default defineConfig(() => {
+  const resolvedAppUrl = (
+    process.env.APP_URL ||
+    process.env.VITE_APP_URL ||
+    'https://outlys.fr'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'inject-dynamic-app-url',
+        transformIndexHtml(html) {
+          return html.replace(/%APP_URL%/g, resolvedAppUrl);
+        },
+      },
       {
         name: 'api-server',
         async configureServer(server) {

@@ -4,7 +4,7 @@ import dotenv4 from "dotenv";
 
 // server/api.ts
 import { Router } from "express";
-import crypto from "crypto";
+import crypto2 from "crypto";
 
 // server/db.ts
 import pg from "pg";
@@ -56,50 +56,62 @@ dotenv2.config();
 var apiKey = process.env.RESEND_API_KEY;
 var isConfigured = apiKey && apiKey.startsWith("re_") && !apiKey.includes("123456789") && !apiKey.includes("your_resend");
 var resend = isConfigured ? new Resend(apiKey) : null;
+var DEFAULT_FALLBACK_APP_URL = "https://outlys.fr";
+function getConfiguredAppBaseUrl() {
+  const raw = (process.env.APP_URL || "").trim();
+  if (!raw) return DEFAULT_FALLBACK_APP_URL;
+  const normalized = raw.replace(/\/+$/, "");
+  if (/^https?:\/\//i.test(normalized)) {
+    return normalized;
+  }
+  return `https://${normalized}`;
+}
 function sanitizeEmailUrl(input) {
-  if (!input) return "https://outlys.fr";
+  const configuredBase = getConfiguredAppBaseUrl();
+  if (!input) return configuredBase;
   let str = String(input).trim();
   const mdLinkMatch = str.match(/\[.*?\]\((https?:\/\/[^\s\)]+)\)/);
   if (mdLinkMatch && mdLinkMatch[1]) {
     str = mdLinkMatch[1].trim();
   }
   str = str.replace(/[\[\]\(\)\"\'\<\>]/g, "").trim();
-  str = str.replace(/https?:\/\/[a-zA-Z0-9-]+\.onrender\.com/gi, "https://outlys.fr").replace(/https?:\/\/[a-zA-Z0-9-]+\.render\.com/gi, "https://outlys.fr");
+  str = str.replace(/https?:\/\/[a-zA-Z0-9-]+\.onrender\.com/gi, configuredBase).replace(/https?:\/\/[a-zA-Z0-9-]+\.render\.com/gi, configuredBase);
   while (/^(https?:\/\/)+https?:\/\//i.test(str)) {
     str = str.replace(/^(https?:\/\/)+/i, "");
   }
   while (str.match(/^(https?:\/\/){2,}/i)) {
     str = str.replace(/^(https?:\/\/)+/i, "https://");
   }
-  if (str.startsWith("http://outlys.fr")) {
-    str = str.replace("http://outlys.fr", "https://outlys.fr");
+  if (/^http:\/\/([a-z0-9-]+\.)?outlys\.fr/i.test(str)) {
+    str = str.replace(/^http:\/\//i, "https://");
   }
-  if (str.startsWith("outlys.fr")) {
+  if (/^([a-z0-9-]+\.)?outlys\.fr/i.test(str)) {
     str = `https://${str}`;
   }
   return str;
 }
-function getCleanAppUrl() {
+function getCleanAppUrl(requestOriginOverride) {
   const envUrl = process.env.APP_URL ? process.env.APP_URL.trim() : "";
-  let cleanUrl = sanitizeEmailUrl(envUrl || "https://outlys.fr");
+  const sourceUrl = envUrl || (requestOriginOverride ? requestOriginOverride.trim() : "") || DEFAULT_FALLBACK_APP_URL;
+  let cleanUrl = sanitizeEmailUrl(sourceUrl);
   if (cleanUrl.includes("localhost") || cleanUrl.includes("127.0.0.1")) {
     return cleanUrl.replace(/\/+$/, "");
   }
   if (!cleanUrl || cleanUrl.includes("onrender") || !cleanUrl.startsWith("http")) {
-    cleanUrl = "https://outlys.fr";
+    cleanUrl = DEFAULT_FALLBACK_APP_URL;
   }
   return cleanUrl.replace(/\/+$/, "");
 }
-function buildAbsoluteEmailUrl(pathOrUrl) {
-  const baseUrl = getCleanAppUrl();
+function buildAbsoluteEmailUrl(pathOrUrl, baseOverride) {
+  const baseUrl = baseOverride ? getCleanAppUrl(baseOverride) : getCleanAppUrl();
   if (!pathOrUrl || pathOrUrl.trim() === "") {
     return baseUrl;
   }
-  let cleaned = sanitizeEmailUrl(pathOrUrl);
+  const cleaned = sanitizeEmailUrl(pathOrUrl);
   if (cleaned.startsWith("https://") || cleaned.startsWith("http://localhost") || cleaned.startsWith("http://127.0.0.1")) {
     return cleaned;
   }
-  if (cleaned.startsWith("outlys.fr")) {
+  if (/^([a-z0-9-]+\.)?outlys\.fr/i.test(cleaned)) {
     return `https://${cleaned}`;
   }
   const cleanPath = cleaned.startsWith("/") ? cleaned : `/${cleaned}`;
@@ -745,7 +757,9 @@ function isAllowedOrigin(origin) {
     "https://outlys.fr",
     "https://www.outlys.fr",
     "http://outlys.fr",
-    "http://www.outlys.fr"
+    "http://www.outlys.fr",
+    "https://test.outlys.fr",
+    "http://test.outlys.fr"
   ];
   if (officialDomains.includes(normalized)) return true;
   const envUrls = [
@@ -768,14 +782,14 @@ function isAllowedOrigin(origin) {
 }
 function corsMiddleware(req, res, next) {
   const origin = req.headers.origin;
-  const fallbackOrigin = process.env.APP_URL || process.env.CLIENT_URL || process.env.FRONTEND_URL || "https://www.outlys.fr";
+  const fallbackOrigin = process.env.APP_URL || process.env.CLIENT_URL || process.env.FRONTEND_URL || "https://outlys.fr";
   const allowedOrigin = origin ? origin : fallbackOrigin;
   res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Access-Control-Allow-Methods", "GET,OPTIONS,PATCH,DELETE,POST,PUT");
   res.setHeader(
     "Access-Control-Allow-Headers",
-    "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization"
+    "X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Authorization, x-user-id, x-test-access-token"
   );
   res.setHeader("Access-Control-Max-Age", "86400");
   res.setHeader("Vary", "Origin");
@@ -785,8 +799,82 @@ function corsMiddleware(req, res, next) {
   next();
 }
 
+// server/testAccessConfig.ts
+import crypto from "crypto";
+var TEST_ENV_ACCESS_PASSWORD = "275Cwmct*";
+var TOKEN_SALT = "outlys-test-access-gate-v1";
+function computeTestAccessToken(password = TEST_ENV_ACCESS_PASSWORD) {
+  return crypto.createHmac("sha256", TOKEN_SALT).update(String(password)).digest("hex");
+}
+function isValidTestAccessPassword(candidate) {
+  const expected = String(TEST_ENV_ACCESS_PASSWORD);
+  const provided = String(candidate || "");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const providedBuf = Buffer.from(provided, "utf8");
+  if (expectedBuf.length !== providedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+function isValidTestAccessToken(token) {
+  if (!token || typeof token !== "string") return false;
+  const expected = computeTestAccessToken(TEST_ENV_ACCESS_PASSWORD);
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const providedBuf = Buffer.from(token.trim(), "utf8");
+  if (expectedBuf.length !== providedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+function isServerTestEnvironment(req) {
+  const appEnv = String(process.env.APP_ENV || process.env.VITE_APP_ENV || "").trim().toLowerCase();
+  if (appEnv === "test") {
+    return true;
+  }
+  const envUrl = String(process.env.APP_URL || "").trim().toLowerCase();
+  if (envUrl) {
+    try {
+      const parsed = new URL(envUrl.startsWith("http") ? envUrl : `https://${envUrl}`);
+      if (parsed.hostname.startsWith("test.")) {
+        return true;
+      }
+    } catch {
+    }
+  }
+  if (req) {
+    const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim().toLowerCase();
+    if (forwardedHost.startsWith("test.")) {
+      return true;
+    }
+    const originHeader = String(req.headers.origin || "").trim().toLowerCase();
+    if (originHeader) {
+      try {
+        const parsedOrigin = new URL(originHeader);
+        if (parsedOrigin.hostname.startsWith("test.")) {
+          return true;
+        }
+      } catch {
+      }
+    }
+  }
+  return false;
+}
+
 // server/api.ts
 var apiRouter = Router();
+var getRequestAppUrl = (req) => {
+  if (process.env.APP_URL && process.env.APP_URL.trim()) {
+    return getCleanAppUrl();
+  }
+  const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "").split(",")[0].trim();
+  if (forwardedHost) {
+    const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
+    const isLocal = forwardedHost.startsWith("localhost") || forwardedHost.startsWith("127.0.0.1");
+    const proto = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : isLocal ? "http" : "https";
+    return getCleanAppUrl(`${proto}://${forwardedHost}`);
+  }
+  return getCleanAppUrl();
+};
 var handleSseConnection = (req, res) => {
   const origin = req.headers.origin;
   const headers = {
@@ -1198,9 +1286,9 @@ apiRouter.post("/auth/register", async (req, res) => {
     if (emailExists.rows.length > 0) {
       return res.status(400).json({ error: "Un compte avec cet e-mail existe d\xE9j\xE0" });
     }
-    const userId = `user-${crypto.randomUUID()}`;
+    const userId = `user-${crypto2.randomUUID()}`;
     const userAvatar = avatar || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80";
-    const verificationToken = crypto.randomBytes(32).toString("hex");
+    const verificationToken = crypto2.randomBytes(32).toString("hex");
     const verificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1e3).toISOString();
     const insertRes = await query(
       `INSERT INTO users (
@@ -1215,7 +1303,8 @@ apiRouter.post("/auth/register", async (req, res) => {
     await emailService.sendEmailVerification({
       toEmail: cleanEmail,
       userName: displayName,
-      token: verificationToken
+      token: verificationToken,
+      verifyLink: buildAbsoluteEmailUrl(`/verify-email?token=${verificationToken}`, getRequestAppUrl(req))
     });
     res.json({
       ...insertRes.rows[0],
@@ -1316,7 +1405,7 @@ apiRouter.post("/auth/resend-verification", async (req, res) => {
         });
       }
     }
-    const newToken = crypto.randomBytes(32).toString("hex");
+    const newToken = crypto2.randomBytes(32).toString("hex");
     const newExpires = new Date(Date.now() + 24 * 60 * 60 * 1e3).toISOString();
     await query(
       `UPDATE users
@@ -1329,7 +1418,8 @@ apiRouter.post("/auth/resend-verification", async (req, res) => {
     await emailService.sendEmailVerification({
       toEmail: user.email,
       userName: user.name,
-      token: newToken
+      token: newToken,
+      verifyLink: buildAbsoluteEmailUrl(`/verify-email?token=${newToken}`, getRequestAppUrl(req))
     });
     res.json({
       success: true,
@@ -1405,7 +1495,7 @@ apiRouter.post("/auth/google", async (req, res) => {
       }
       return res.json(existing.rows[0]);
     }
-    const userId = `user-google-${crypto.randomUUID()}`;
+    const userId = `user-google-${crypto2.randomUUID()}`;
     const cleanPrefix = email.split("@")[0].toLowerCase().replace(/[^a-z0-9_]/g, "") || "user";
     let handle = `@${cleanPrefix}`;
     const existingHandle = await query(`SELECT id FROM users WHERE handle ILIKE $1`, [handle]);
@@ -1441,13 +1531,13 @@ apiRouter.post("/auth/forgot-password", async (req, res) => {
     );
     if (userRes.rows.length > 0) {
       const user = userRes.rows[0];
-      const token = crypto.randomBytes(32).toString("hex");
+      const token = crypto2.randomBytes(32).toString("hex");
       const expires = new Date(Date.now() + 36e5);
       await query(
         `UPDATE users SET reset_password_token = $1, reset_password_expires = $2 WHERE id = $3`,
         [token, expires, user.id]
       );
-      const resetLink = buildAbsoluteEmailUrl(`/reset-password?token=${token}`);
+      const resetLink = buildAbsoluteEmailUrl(`/reset-password?token=${token}`, getRequestAppUrl(req));
       emailService.sendPasswordResetEmail({
         toEmail: user.email,
         userName: user.name || user.firstName,
@@ -1756,13 +1846,13 @@ apiRouter.post(["/friends", "/friends/invite"], async (req, res) => {
         });
       } else if (EMAIL_REGEX.test(item)) {
         const invId = `inv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-        const token = crypto.randomUUID();
+        const token = crypto2.randomUUID();
         await query(
           `INSERT INTO invitations (id, token, email, inviter_id, type, status, created_at)
            VALUES ($1, $2, $3, $4, 'friend', 'pending', NOW())`,
           [invId, token, item.toLowerCase(), userId]
         );
-        const personalInviteLink = buildAbsoluteEmailUrl(`/join?token=${token}&type=friend`);
+        const personalInviteLink = buildAbsoluteEmailUrl(`/join?token=${token}&type=friend`, getRequestAppUrl(req));
         emailService.sendInvitation({
           toEmail: item.toLowerCase(),
           senderName,
@@ -2255,7 +2345,7 @@ apiRouter.post("/groups/:id/virtual-member", async (req, res) => {
     if (!trimmedFirstName) {
       return res.status(400).json({ error: "Le pr\xE9nom du participant est requis" });
     }
-    const virtualUserId = `user-virt-${crypto.randomUUID()}`;
+    const virtualUserId = `user-virt-${crypto2.randomUUID()}`;
     const cleanPrefix = trimmedFirstName.toLowerCase().replace(/[^a-z0-9]/g, "") || "invite";
     const randomHandle = `@${cleanPrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const dummyEmail = `${virtualUserId}@outlys.local`;
@@ -2595,13 +2685,13 @@ apiRouter.post("/groups/:id/invite", async (req, res) => {
     const generatedInvitations = [];
     for (const targetEmail of uniqueEmails) {
       const invId = `inv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const token = crypto.randomUUID();
+      const token = crypto2.randomUUID();
       await query(
         `INSERT INTO invitations (id, token, email, group_id, inviter_id, type, status, created_at)
          VALUES ($1, $2, $3, $4, $5, 'group', 'pending', NOW())`,
         [invId, token, targetEmail, groupId, senderId]
       );
-      const inviteLink = buildAbsoluteEmailUrl(`/join/${groupId}?token=${token}`);
+      const inviteLink = buildAbsoluteEmailUrl(`/join/${groupId}?token=${token}`, getRequestAppUrl(req));
       emailBatchPayload.push({
         toEmail: targetEmail,
         senderName: resolvedSenderName,
@@ -2814,7 +2904,7 @@ apiRouter.delete("/groups/:id/members/:userId", async (req, res) => {
       );
       const user = userRes.rows[0] || {};
       const frozenShares = user.shares || 1;
-      const virtualUserId = `user-virt-del-${crypto.randomUUID()}`;
+      const virtualUserId = `user-virt-del-${crypto2.randomUUID()}`;
       const dummyEmail = `${virtualUserId}@outlys.local`;
       await query(
         `INSERT INTO users (id, name, email, handle, avatar, shares, is_deleted, created_at)
@@ -3145,7 +3235,7 @@ apiRouter.post("/events", async (req, res) => {
       return res.status(400).json({ error: "La date de d\xE9but est requise et doit \xEAtre valide." });
     }
     const eventId = `evt-${Date.now()}`;
-    const publicRsvpToken = `rsvp-${crypto.randomBytes(6).toString("hex")}`;
+    const publicRsvpToken = `rsvp-${crypto2.randomBytes(6).toString("hex")}`;
     await query(
       `INSERT INTO events (id, group_id, title, start_datetime, end_datetime, location, gps_url, description, banner_image, organizer_id, reminder_24h, public_rsvp_token)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
@@ -3784,7 +3874,7 @@ apiRouter.post("/events/:id/guests", async (req, res) => {
       return res.status(404).json({ error: "\xC9v\xE9nement introuvable" });
     }
     const groupId = evRes.rows[0].groupId;
-    const virtualUserId = `user-virt-${crypto.randomUUID()}`;
+    const virtualUserId = `user-virt-${crypto2.randomUUID()}`;
     const cleanPrefix = trimmedName.toLowerCase().replace(/[^a-z0-9]/g, "") || "invite";
     const randomHandle = `@${cleanPrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const dummyEmail = `${virtualUserId}@outlys.local`;
@@ -3848,10 +3938,10 @@ apiRouter.post("/events/:id/rsvp-link", async (req, res) => {
     }
     let token = evRes.rows[0].token;
     if (!token) {
-      token = `rsvp-${crypto.randomBytes(6).toString("hex")}`;
+      token = `rsvp-${crypto2.randomBytes(6).toString("hex")}`;
       await query(`UPDATE events SET public_rsvp_token = $1 WHERE id = $2`, [token, eventId]);
     }
-    const baseUrl = getCleanAppUrl();
+    const baseUrl = getRequestAppUrl(req);
     res.json({
       token,
       url: `${baseUrl}/rsvp/${token}`
@@ -3959,7 +4049,7 @@ apiRouter.post("/public/events/:token/rsvp", async (req, res) => {
     }
     let memberData = null;
     if (!finalGuestId) {
-      finalGuestId = `user-virt-${crypto.randomUUID()}`;
+      finalGuestId = `user-virt-${crypto2.randomUUID()}`;
       const cleanPrefix = trimmedName.toLowerCase().replace(/[^a-z0-9]/g, "") || "invite";
       const randomHandle = `@${cleanPrefix}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       const dummyEmail = `${finalGuestId}@outlys.local`;
@@ -5314,13 +5404,13 @@ apiRouter.post("/invitations/send-email", async (req, res) => {
     if (uniqueEmails.length === 0) {
       return res.status(400).json({ error: "Veuillez renseigner au moins une adresse e-mail valide" });
     }
-    const fallbackBaseUrl = getCleanAppUrl();
+    const fallbackBaseUrl = getRequestAppUrl(req);
     const baseLink = inviteLink || (groupId ? `${fallbackBaseUrl}/join/${groupId}` : fallbackBaseUrl);
     const emailBatchPayload = [];
     const createdInvitations = [];
     for (const email of uniqueEmails) {
       const invId = `inv-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-      const token = crypto.randomUUID();
+      const token = crypto2.randomUUID();
       try {
         await query(
           `INSERT INTO invitations (id, token, email, group_id, inviter_id, type, status, created_at)
@@ -5561,7 +5651,7 @@ apiRouter.post("/push/register", async (req, res) => {
     if (!userId || !token) {
       return res.status(400).json({ error: "userId et token sont requis" });
     }
-    const id = `push-${userId}-${crypto.createHash("md5").update(token).digest("hex").substring(0, 12)}`;
+    const id = `push-${userId}-${crypto2.createHash("md5").update(token).digest("hex").substring(0, 12)}`;
     await query(
       `INSERT INTO device_push_tokens (id, user_id, token, platform, updated_at)
        VALUES ($1, $2, $3, $4, NOW())
@@ -6800,6 +6890,32 @@ apiRouter.post("/admin/support/conversations/:targetUserId/reply", async (req, r
     console.error("Error in POST /admin/support/conversations/:targetUserId/reply:", err);
     res.status(500).json({ error: err.message });
   }
+});
+apiRouter.get("/test-access/status", (req, res) => {
+  const isTest = isServerTestEnvironment(req);
+  if (!isTest) {
+    return res.json({ required: false, authorized: true });
+  }
+  const providedToken = String(req.headers["x-test-access-token"] || req.query.token || "").trim();
+  const authorized = isValidTestAccessToken(providedToken);
+  return res.json({ required: true, authorized });
+});
+apiRouter.post("/test-access/verify", (req, res) => {
+  const isTest = isServerTestEnvironment(req);
+  if (!isTest) {
+    return res.json({ success: true, required: false });
+  }
+  const candidatePassword = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!candidatePassword || !isValidTestAccessPassword(candidatePassword)) {
+    return res.status(401).json({
+      success: false,
+      error: "Mot de passe d'acc\xE8s test incorrect."
+    });
+  }
+  return res.json({
+    success: true,
+    token: computeTestAccessToken()
+  });
 });
 
 // server/app.ts

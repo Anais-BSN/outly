@@ -14,6 +14,7 @@ import {
 import { UserProfile, Group, AppNotification } from '../types';
 import { isNativePlatform } from '../services/nativeService';
 import { isUserAdmin } from '../utils/admin';
+import { isTestEnvironment } from '../utils/env';
 
 interface SidebarDrawerProps {
   isOpen: boolean;
@@ -379,11 +380,18 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             </div>
           ) : null}
 
-          {/* Version */}
-          <div className="mt-2.5 flex items-center justify-between px-1">
-            <span className="text-[10px] text-[#27272A]/50 dark:text-zinc-500 font-medium">
-              Outlys v1.0
-            </span>
+          {/* Version + repère visuel MODE TEST uniquement sur l'environnement de test */}
+          <div className="mt-2.5 flex items-center justify-between gap-2 px-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-[#27272A]/50 dark:text-zinc-500 font-medium">
+                Outlys v1.0
+              </span>
+              {isTestEnvironment() && (
+                <span className="px-2 py-0.5 rounded-full bg-amber-100/90 dark:bg-amber-950/60 text-[#6D2932] dark:text-amber-200 border border-amber-400/80 dark:border-amber-700/70 text-[9px] font-extrabold uppercase tracking-wider leading-none">
+                  MODE TEST
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>

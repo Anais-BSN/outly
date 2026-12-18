@@ -4,8 +4,41 @@ import { query } from './db';
 import { emailService, getCleanAppUrl, buildAbsoluteEmailUrl } from './resend';
 import { realtimeBroadcaster } from './events';
 import { isAllowedOrigin } from './cors';
+import {
+  computeTestAccessToken,
+  isServerTestEnvironment,
+  isValidTestAccessPassword,
+  isValidTestAccessToken,
+} from './testAccessConfig';
 
 export const apiRouter = Router();
+
+/**
+ * Résout dynamiquement l'URL de base de l'application pour la requête courante :
+ * - Priorité à la variable d'environnement APP_URL (ex: https://test.outlys.fr)
+ * - Sinon, déduction depuis l'en-tête Host / X-Forwarded-Host de la requête
+ * - Repli final sur https://outlys.fr
+ */
+const getRequestAppUrl = (req: Request): string => {
+  if (process.env.APP_URL && process.env.APP_URL.trim()) {
+    return getCleanAppUrl();
+  }
+  const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  if (forwardedHost) {
+    const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase();
+    const isLocal = forwardedHost.startsWith('localhost') || forwardedHost.startsWith('127.0.0.1');
+    const proto = forwardedProto === 'http' || forwardedProto === 'https'
+      ? forwardedProto
+      : (isLocal ? 'http' : 'https');
+    return getCleanAppUrl(`${proto}://${forwardedHost}`);
+  }
+  return getCleanAppUrl();
+};
 
 // Gestionnaire de flux d'événements temps réel (Server-Sent Events)
 const handleSseConnection = (req: Request, res: Response) => {
@@ -495,6 +528,7 @@ apiRouter.post('/auth/register', async (req: Request, res: Response) => {
       toEmail: cleanEmail,
       userName: displayName,
       token: verificationToken,
+      verifyLink: buildAbsoluteEmailUrl(`/verify-email?token=${verificationToken}`, getRequestAppUrl(req)),
     });
 
     res.json({
@@ -627,6 +661,7 @@ apiRouter.post('/auth/resend-verification', async (req: Request, res: Response) 
       toEmail: user.email,
       userName: user.name,
       token: newToken,
+      verifyLink: buildAbsoluteEmailUrl(`/verify-email?token=${newToken}`, getRequestAppUrl(req)),
     });
 
     res.json({
@@ -774,7 +809,7 @@ apiRouter.post('/auth/forgot-password', async (req: Request, res: Response) => {
         [token, expires, user.id]
       );
 
-      const resetLink = buildAbsoluteEmailUrl(`/reset-password?token=${token}`);
+      const resetLink = buildAbsoluteEmailUrl(`/reset-password?token=${token}`, getRequestAppUrl(req));
 
       emailService.sendPasswordResetEmail({
         toEmail: user.email,
@@ -1166,7 +1201,7 @@ apiRouter.post(['/friends', '/friends/invite'], async (req: Request, res: Respon
           [invId, token, item.toLowerCase(), userId]
         );
 
-        const personalInviteLink = buildAbsoluteEmailUrl(`/join?token=${token}&type=friend`);
+        const personalInviteLink = buildAbsoluteEmailUrl(`/join?token=${token}&type=friend`, getRequestAppUrl(req));
 
         // Envoi Resend individuel
         emailService.sendInvitation({
@@ -2157,7 +2192,7 @@ apiRouter.post('/groups/:id/invite', async (req: Request, res: Response) => {
         [invId, token, targetEmail, groupId, senderId]
       );
 
-      const inviteLink = buildAbsoluteEmailUrl(`/join/${groupId}?token=${token}`);
+      const inviteLink = buildAbsoluteEmailUrl(`/join/${groupId}?token=${token}`, getRequestAppUrl(req));
 
       emailBatchPayload.push({
         toEmail: targetEmail,
@@ -3613,7 +3648,7 @@ apiRouter.post('/events/:id/rsvp-link', async (req: Request, res: Response) => {
       await query(`UPDATE events SET public_rsvp_token = $1 WHERE id = $2`, [token, eventId]);
     }
 
-    const baseUrl = getCleanAppUrl();
+    const baseUrl = getRequestAppUrl(req);
     res.json({
       token,
       url: `${baseUrl}/rsvp/${token}`,
@@ -5350,7 +5385,7 @@ apiRouter.post('/invitations/send-email', async (req: Request, res: Response) =>
       return res.status(400).json({ error: 'Veuillez renseigner au moins une adresse e-mail valide' });
     }
 
-    const fallbackBaseUrl = getCleanAppUrl();
+    const fallbackBaseUrl = getRequestAppUrl(req);
     const baseLink = inviteLink || (groupId ? `${fallbackBaseUrl}/join/${groupId}` : fallbackBaseUrl);
 
     const emailBatchPayload = [];
@@ -7095,6 +7130,41 @@ apiRouter.post('/admin/support/conversations/:targetUserId/reply', async (req: R
     console.error('Error in POST /admin/support/conversations/:targetUserId/reply:', err);
     res.status(500).json({ error: err.message });
   }
+});
+
+// ==========================================
+// 21. CONTRÔLE D'ACCÈS ENVIRONNEMENT TEST (STRICTEMENT INACTIF EN PRODUCTION)
+// ==========================================
+
+apiRouter.get('/test-access/status', (req: Request, res: Response) => {
+  const isTest = isServerTestEnvironment(req);
+  if (!isTest) {
+    return res.json({ required: false, authorized: true });
+  }
+
+  const providedToken = String(req.headers['x-test-access-token'] || req.query.token || '').trim();
+  const authorized = isValidTestAccessToken(providedToken);
+  return res.json({ required: true, authorized });
+});
+
+apiRouter.post('/test-access/verify', (req: Request, res: Response) => {
+  const isTest = isServerTestEnvironment(req);
+  if (!isTest) {
+    return res.json({ success: true, required: false });
+  }
+
+  const candidatePassword = typeof req.body?.password === 'string' ? req.body.password : '';
+  if (!candidatePassword || !isValidTestAccessPassword(candidatePassword)) {
+    return res.status(401).json({
+      success: false,
+      error: "Mot de passe d'accès test incorrect.",
+    });
+  }
+
+  return res.json({
+    success: true,
+    token: computeTestAccessToken(),
+  });
 });
 
 
